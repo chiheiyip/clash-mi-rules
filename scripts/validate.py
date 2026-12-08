@@ -274,13 +274,23 @@ def check_yaml(path: str, data, raw: str, strict: bool = False) -> None:
 
     valid_targets = proxy_names | set(group_names) | BUILTIN_POLICIES
 
+    ai_groups = {"ChatGPT", "Claude", "Gemini", "Grok", "其他AI"}
+    ai_forbidden = {"所有-自动", "香港-故转", "香港-手动", "直连"}
+
     for g in data.get("proxy-groups") or []:
         if not isinstance(g, dict):
             continue
         gname = g.get("name", "<unnamed>")
-        for ref in g.get("proxies") or []:
+        gproxies = g.get("proxies") or []
+        for ref in gproxies:
             if ref not in valid_targets:
                 err(f"{path}: proxy-group {gname!r} references unknown proxy/group {ref!r}")
+        if gname in ai_groups:
+            if not gproxies or gproxies[0] != "美国-手动":
+                err(f"{path}: AI proxy-group {gname!r} must default to '美国-手动' (got {gproxies[:1]!r})")
+            bad_refs = sorted(set(gproxies) & ai_forbidden)
+            if bad_refs:
+                err(f"{path}: AI proxy-group {gname!r} must not include auto/HK/direct policies: {bad_refs}")
         for fk in ("filter", "exclude-filter"):
             if isinstance(g.get(fk), str):
                 _check_regex_list(path, f"proxy-groups[{gname}].{fk}", g[fk])
