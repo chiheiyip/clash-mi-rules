@@ -1,10 +1,8 @@
 name: Release
 
 # Builds a versioned, consumable release bundle on tag push.
-# Create a tag with e.g.:
-#   git tag v0.1.0 && git push origin v0.1.0
-# A matching GitHub Release is created with the full config set + a manifest,
-# so a specific version can be pinned/rolled back to (the gap this fixes).
+# Example:
+#   git tag v0.2.0 && git push origin v0.2.0
 
 on:
   push:
@@ -24,9 +22,7 @@ jobs:
       contents: write
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Determine version
         id: ver
@@ -36,35 +32,36 @@ jobs:
           echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
 
       - name: Build release archive
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
         run: |
           set -euxo pipefail
-          VERSION="${{ steps.ver.outputs.version }}"
           STAGE="$(mktemp -d)"
+          trap 'rm -rf "$STAGE"' EXIT
           PKG="clash-mi-rules-${VERSION}"
           DEST="$STAGE/$PKG"
           mkdir -p "$DEST"
           cp clash-mi-detail.yaml openclash.yaml openclash-backnode.yaml "$DEST/"
-          cp README.md README_zh.md CHANGELOG.md "$DEST/"
-          cp -r scripts "$DEST/scripts"
-          # generate a manifest so a release is self-describing and diffable
+          cp README.md README_zh.md CHANGELOG.md LICENSE "$DEST/"
+          cp -r templates scripts "$DEST/"
+          rm -rf "$DEST/scripts/__pycache__"
+          # Generate a manifest with relative filenames so `sha256sum -c` works directly.
           {
             echo "# clash-mi-rules manifest (v${VERSION})"
             echo "generated: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
             echo "commit: $GITHUB_SHA"
             echo ""
             echo "## SHA-256"
-            sha256sum \
-              "$DEST"/clash-mi-detail.yaml \
-              "$DEST"/openclash.yaml \
-              "$DEST"/openclash-backnode.yaml
+            (cd "$DEST" && sha256sum clash-mi-detail.yaml openclash.yaml openclash-backnode.yaml)
           } > "$DEST/MANIFEST.txt"
-          tar -C "$STAGE" -czf "$RUNNER_TEMP/clash-mi-rules-${VERSION}.tar.gz" "$PKG"
-          sha256sum "$RUNNER_TEMP/clash-mi-rules-${VERSION}.tar.gz" > "$RUNNER_TEMP/clash-mi-rules-${VERSION}.tar.gz.sha256"
-          echo "archive=$RUNNER_TEMP/clash-mi-rules-${VERSION}.tar.gz" >> "$GITHUB_ENV"
-          echo "checksum=$RUNNER_TEMP/clash-mi-rules-${VERSION}.tar.gz.sha256" >> "$GITHUB_ENV"
+          ARCHIVE_NAME="clash-mi-rules-${VERSION}.tar.gz"
+          tar -C "$STAGE" -czf "$RUNNER_TEMP/$ARCHIVE_NAME" "$PKG"
+          (cd "$RUNNER_TEMP" && sha256sum "$ARCHIVE_NAME" > "${ARCHIVE_NAME}.sha256")
+          echo "archive=$RUNNER_TEMP/$ARCHIVE_NAME" >> "$GITHUB_ENV"
+          echo "checksum=$RUNNER_TEMP/${ARCHIVE_NAME}.sha256" >> "$GITHUB_ENV"
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
         with:
           tag_name: ${{ github.ref_name }}
           name: clash-mi-rules ${{ github.ref_name }}
@@ -72,11 +69,12 @@ jobs:
             ## clash-mi-rules ${{ steps.ver.outputs.tag }}
 
             Bundle of the three configs (`clash-mi-detail.yaml`, `openclash.yaml`,
-            `openclash-backnode.yaml`), READMEs, validation scripts and a manifest.
+            `openclash-backnode.yaml`), source template (`templates/base.yaml`),
+            READMEs, `LICENSE`, validation scripts, and `MANIFEST.txt`.
 
-            The tagged configs passed offline validation and the Mihomo kernel
-            config test. Mirror availability is checked separately. See `MANIFEST.txt` for per-file
-            SHA-256 hashes.
+            The tagged configs passed template-sync checks, offline validation
+            (including the OpenClash upload header), and the Mihomo kernel
+            config test. Mirror availability is checked separately.
           draft: false
           prerelease: false
           files: |

@@ -2,88 +2,55 @@ mode: rule
 # 保持 mode 位于文件开头，兼容仅检查前 1000 字节的 OpenClash 上传校验。
 
 # ========================
-# Clash-Mi 细化分流配置
+# OpenClash 路由器日常细化分流配置 (无出口节点)
 # ========================
-# 策略:url-test(自动测速) + fallback(故障转移),兼容 Clash Mi 内嵌 mihomo 内核。
-#
-# 分组结构:
-#   AI:ChatGPT / Claude / Gemini / Grok / 其他AI(Meta AI、Copilot、Perplexity、Groq 等)
-#   独立站点:GitHub / LinuxDo
-#   社交:X / Instagram / Telegram / WhatsApp / Facebook / TikTok / Discord / Reddit
-#   流媒体:Netflix / YouTube / Spotify / Stream Media(Disney、HBO、Prime Video、Crunchyroll、Popcorn 等)
-#   云与系统:Google / Microsoft / Apple / Nvidia / Cloud(Adobe 等)
-#   游戏:Games(Steam、Epic、EA、Blizzard、UBI、PlayStation、Nintendo 等)
-#   Crypto:Crypto(OKX、Bybit、Binance、Kraken、Bybit EU、Ether.fi、Trading 212、Monese、Myfin、Altery)
-#   兜底:Test / 国外 / 国内 / 其他 / Block
-#   地区组:所有-手动/自动,以及 香港/台湾/日本/新加坡/韩国/美国/英国/德国/其他(每组 手动+自动+故转)
-#
-# 规则来源:meta-rules-dat(.mrs) + blackmatrix7(.list),全部 URL 已验证可拉取。
-# 机场订阅:把 proxy-providers 里的 机场订阅地址 换成你的真实订阅 URL。
+# 由 scripts/build_configs.py 从 templates/base.yaml 生成，修改请编辑模板后重新生成。
+# 策略: url-test(自动测速) + fallback(故障转移)，兼容 Clash Mi / OpenClash / Mihomo 内核。
+# 规则来源: MetaCubeX/meta-rules-dat 全二进制 .mrs 规则集。
+# 使用前必填:
+#   1. 将 proxy-providers 里的 "机场A订阅地址" / "机场B订阅地址" 替换为真实订阅链接。
+#   2. 将 secret 替换为高强度随机密码。
+#   3. OpenClash 中设置 router_self_proxy=0 并关闭“DNS 覆写 / 追加 WAN DNS”。
 # ========================
 
-# 机场节点订阅
-# 支持多机场:每个机场一个 provider 块,分别填入各自的订阅地址。
-proxy-providers:
-
-  # 机场A
-  机场名称1:
-    url: "机场A订阅地址"
+provider-anchor:
+  base: &provider-base
     type: http
     interval: 86400
-    # 排除订阅里的“剩余流量 / 到期时间 / 官网”等信息假节点,避免混进测速组
-    exclude-filter: "(?i)剩余|到期|过期|官网|重置|套餐|距离下次|expire|traffic"
+    # 排除订阅中的流量/到期/官网等信息节点，避免混入测速组
+    exclude-filter: "(?i)剩余|到期|过期|官网|重置|套餐|距离下次|流量|网址|余额|expire|traffic|reset"
     health-check:
       enable: true
-      url: http://www.gstatic.com/generate_204
+      url: https://www.gstatic.com/generate_204
       interval: 300
     proxy: 直连
+
+proxy-providers:
+  # 机场A
+  机场名称1:
+    <<: *provider-base
+    url: "机场A订阅地址"
 
   # 机场B(不需要可删除本块)
   机场名称2:
+    <<: *provider-base
     url: "机场B订阅地址"
-    type: http
-    interval: 86400
-    # 排除订阅里的“剩余流量 / 到期时间 / 官网”等信息假节点,避免混进测速组
-    exclude-filter: "(?i)剩余|到期|过期|官网|重置|套餐|距离下次|expire|traffic"
-    health-check:
-      enable: true
-      url: http://www.gstatic.com/generate_204
-      interval: 300
-    proxy: 直连
 
 proxies:
   - {name: 直连, type: direct}
   - {name: 拒绝, type: reject}
-
-
-# ========================
-# 链式代理说明(socks5 / dialer-proxy)
-# ========================
-# 什么是链式代理?
-#   让流量先走 A 节点、再由 A 转发到 B 节点 (两步跳),
-#   适合“中转 + 落地分离”的机场玩法。
-#
-# dialer-proxy 是什么?
-#   = 前置代理 / 链路的上游那一段。
-#   例: dialer-proxy: 香港-自动
-#      = 流量先连“香港-自动”(第一步),再由它去访问落地节点(第二步)。
-#   值通常填一个地区组(香港-自动 / 美国-自动等)或某个具体节点名。
-#
-# 日常使用:绝大多数人用不到链式代理，保持整段注释即可,不影响任何功能。
-# 需要启用时:去掉行首的 # (即取消注释),填好 server/port 等,并设置 dialer-proxy。
-#
-# 以下为 链式代理 socks5 节点,如果要启用,请去掉前面的 #
-#  - name: 链式落地节点名称        # 这段链路的名字(自己起,如“中转-落地”)
-#    type: socks5                 # 协议固定 socks5
-#    server:                       # 落地节点域名或 IP
-#    port:                         # 落地节点端口
-#    username:                     # (可选)认证用户名,没有就留空
-#    password:                     # (可选)认证密码,没有就留空
-#    udp: true                     # 是否允许 UDP(游戏/通话建议 true)
-#    dialer-proxy: 香港-自动       # 前置代理:先走“香港-自动”,再到上面的落地节点
+  # 如需链式代理(中转+落地)，取消以下注释并填写落地节点信息:
+  # - name: 链式落地节点
+  #   type: socks5
+  #   server: ""
+  #   port: 1080
+  #   username: ""
+  #   password: ""
+  #   udp: true
+  #   dialer-proxy: 香港-自动
 
 # ========================
-# 主要端口设置
+# 基础网络与安全设置
 # ========================
 port: 7890
 socks-port: 7891
@@ -92,37 +59,29 @@ redir-port: 7892
 tproxy-port: 7895
 
 allow-lan: true
+# 仅放行本机与常见私网网段访问代理端口，防止 WAN 误暴露被公网扫描滥用
+lan-allowed-ips:
+  - 127.0.0.0/8
+  - 10.0.0.0/8
+  - 172.16.0.0/12
+  - 192.168.0.0/16
+  - 100.64.0.0/10
 log-level: info
-
-# 测速只计第二次请求(排除握手),不同协议节点的延迟可直接比较
-unified-delay: true
-# 域名解析出多个 IP 时并发连接,取最先连上的
-tcp-concurrent: true
-# 路由器看不到局域网设备上的进程,关闭进程查找(PROCESS-NAME 规则在这里不会命中)
+# 路由器侧看不到局域网终端进程，关闭进程匹配节省 CPU (YAML 1.1 须加引号)
 find-process-mode: "off"
-
 external-controller: 0.0.0.0:9090
-# 控制接口密码:请改为足够复杂的自定义密码(不要用 123456)
+# 必须替换为高强度随机密码，切勿将 9090 暴露到公网
 secret: "CHANGE_ME_TO_A_LONG_RANDOM_SECRET"
+# OpenClash 必设: UCI router_self_proxy=0，避免路由器本机校园网自动登录脚本与系统流量被透明代理。
 
-# OpenClash 必设: 管理页 配置->DNS/运行 或 UCI 设置 router_self_proxy=0,
-# 避免路由器本机的 校园网自动登录脚本 / 联网检测 / 系统流量被透明代理。
+unified-delay: true
+tcp-concurrent: true
 
 # ========================
 # DNS 设置
 # ========================
-# 通用路由 DNS 策略(默认无接口绑定,兼容普通宽带 / PPPoE / Wi-Fi STA / USB WAN / 校园网等任意出口):
-#   原则: DNS 上游静态、明确 —— nameserver / default-nameserver / proxy-server-nameserver /
-#   direct-nameserver 一律用固定的公网 DNS 223.5.5.5 + 119.29.29.29,不使用由 WAN DHCP 动态
-#   取得的网关 DNS;respect-rules 不启用。Mihomo 会根据当前系统路由表自动选择出口接口发送 DNS,
-#   因此切到任何网络(普通宽带 / PPPoE / 其他 Wi-Fi STA / USB WAN / 校园网)都无需改 YAML。
-#   - 校园网场景(当前 Cudy 出口为 apclix0):只要系统路由本身把这些公网 DNS 从 apclix0 发出即可。
-#   - 排查/临时强制:若需强制 DNS 走某个指定接口,可临时把上游写成 "IP#接口" 形式(如
-#     223.5.5.5#apclix0 / 119.29.29.29#apclix0),但这不应成为默认配置。
-# 注意: dhcp:// 本身是 Mihomo 支持的合法 DNS 形式;但当 OpenClash 开启了 WAN DNS 追加 / DNS
-# 覆写功能时,可能把 dhcp://apclix0 注入运行时配置,导致 7874 查询堆积 / DNS 超时 / 高 CPU。
-# 若发现 /etc/openclash/openclash.yaml 出现 dhcp://apclix0,请在 OpenClash 设置中关闭
-# ‘DNS 覆写 / 追加 WAN DNS’,而不是在源 YAML 里反复增加规则。
+# 使用固定公网 DNS (223.5.5.5 + 119.29.29.29)，不依赖 WAN DHCP / system，避免回环。
+# 如在 OpenClash 中发现运行时被自动追加 dhcp://，请在 OpenClash 设置中关闭“DNS 覆写 / 追加 WAN DNS”。
 dns:
   enable: true
   listen: 0.0.0.0:7874
@@ -145,9 +104,10 @@ dns:
   fake-ip-filter:
     - +.lan
     - +.local
-    # 复用 China / Domain 规则集(与 geosite:cn 同源),无需额外下载 GeoSite.dat
+    - rule-set:Private / Domain
     - rule-set:China / Domain
     - s.scut.edu.cn
+    - captive.apple.com
     - connect.rom.miui.com
     - +.msftconnecttest.com
     - +.msftncsi.com
@@ -157,8 +117,7 @@ ipv6: false
 # ========================
 # TUN 模块
 # ========================
-# OpenClash 按自身“运行模式”(兼容 / TUN / 混合)管理 TUN,切换请在 OpenClash 界面操作,
-# 不要只改这里。
+# OpenClash 按自身“运行模式”(兼容 / TUN / 混合)管理 TUN，请在 OpenClash 界面切换。
 tun:
   enable: true
   stack: gvisor
@@ -174,12 +133,9 @@ profile:
   store-fake-ip: true
 
 # ========================
-# GEO 数据库下载地址
+# GEO 数据库镜像地址
 # ========================
-# Mihomo 默认从 github.com 下载,国内首次启动(尚无代理可用)时可能下载失败导致无法启动;
-# 这里统一改走 gh-proxy 镜像。只在本地缺少数据库时才会下载。
-# 只有通用版的 dns.fallback-filter 用到 GeoIP mmdb;两份 OpenClash 配置启动时不需要任何 GEO 数据库。
-# 不开启 geo-auto-update: 路由器上每天重写约 20MB 闪存,且 OpenClash 自带更新。
+# 本配置全部使用 .mrs 规则集，启动时不依赖任何 GEO 数据库；保留镜像地址仅作扩展兜底。
 geox-url:
   geoip: "https://gh-proxy.com/github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.dat"
   geosite: "https://gh-proxy.com/github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat"
@@ -189,7 +145,6 @@ geox-url:
 # ========================
 # 策略组定义
 # ========================
-# 自动 / 故转组: max-failed-times: 3 —— 5 秒内连接失败累计 3 次即强制测速并切换节点(默认 5 次)
 default: &default
   type: select
   proxies:
@@ -216,9 +171,31 @@ default: &default
     - 直连
     - 拒绝
 
-proxy-groups:
+group-anchor:
+  url-test: &url-test
+    type: url-test
+    include-all: true
+    url: https://www.gstatic.com/generate_204
+    interval: 300
+    tolerance: 50
+    max-failed-times: 3
+  fallback: &fallback
+    type: fallback
+    url: https://www.gstatic.com/generate_204
+    interval: 300
+    max-failed-times: 3
+    lazy: true
+  filter-hk: &filter-hk "(?i)广港|香港|🇭🇰|(?<![a-z])(hk|hkg|hong ?kong)(?![a-z])"
+  filter-tw: &filter-tw "(?i)广台|台湾|台灣|🇹🇼|(?<![a-z])(tw|twn|tai ?wan)(?![a-z])"
+  filter-jp: &filter-jp "(?i)广日|川日|泉日|沪日|深日|日本|东京|東京|大阪|埼玉|🇯🇵|(?<![a-z])(jp|jpn|japan|tokyo|osaka)(?![a-z])"
+  filter-sg: &filter-sg "(?i)广新|新加坡|狮城|獅城|🇸🇬|(?<![a-z])(sg|sgp|singapore)(?![a-z])"
+  filter-kr: &filter-kr "(?i)广韩|韩国|韓國|首尔|首爾|春川|🇰🇷|(?<![a-z])(kr|kor|korea|seoul)(?![a-z])"
+  filter-us: &filter-us "(?i)广美|美国|美國|纽约|紐約|波特兰|达拉斯|俄勒|凤凰城|费利蒙|洛杉|圣何塞|圣克拉|西雅|芝加|🇺🇸|(?<![a-z])(us|usa|united ?states)(?![a-z])"
+  filter-uk: &filter-uk "(?i)英国|英國|伦敦|倫敦|🇬🇧|(?<![a-z])(uk|gbr|united ?kingdom|britain|london)(?![a-z])"
+  filter-de: &filter-de "(?i)广德|德国|德國|德意志|法兰克福|法蘭克福|柏林|慕尼黑|🇩🇪|(?<![a-z])(de|deu|germany|frankfurt|berlin|munich|düsseldorf)(?![a-z])"
+  exclude-regions: &exclude-regions "^(直连|拒绝)$`(?i)广港|香港|🇭🇰|(?<![a-z])(hk|hkg|hong ?kong)(?![a-z])`(?i)广台|台湾|台灣|🇹🇼|(?<![a-z])(tw|twn|tai ?wan)(?![a-z])`(?i)广日|川日|泉日|沪日|深日|日本|东京|東京|大阪|埼玉|🇯🇵|(?<![a-z])(jp|jpn|japan|tokyo|osaka)(?![a-z])`(?i)广新|新加坡|狮城|獅城|🇸🇬|(?<![a-z])(sg|sgp|singapore)(?![a-z])`(?i)广韩|韩国|韓國|首尔|首爾|春川|🇰🇷|(?<![a-z])(kr|kor|korea|seoul)(?![a-z])`(?i)广美|美国|美國|纽约|紐約|波特兰|达拉斯|俄勒|凤凰城|费利蒙|洛杉|圣何塞|圣克拉|西雅|芝加|🇺🇸|(?<![a-z])(us|usa|united ?states)(?![a-z])`(?i)英国|英國|伦敦|倫敦|🇬🇧|(?<![a-z])(uk|gbr|united ?kingdom|britain|london)(?![a-z])`(?i)广德|德国|德國|德意志|法兰克福|法蘭克福|柏林|慕尼黑|🇩🇪|(?<![a-z])(de|deu|germany|frankfurt|berlin|munich|düsseldorf)(?![a-z])"
 
-  # 业务分流组
+proxy-groups:
   # ---- AI ----
   - {name: ChatGPT, <<: *default}
   - {name: Claude, <<: *default}
@@ -255,7 +232,6 @@ proxy-groups:
   # ---- 兜底 ----
   - {name: Test, <<: *default}
   - {name: 国外, <<: *default}
-  # 国内组:默认直连(不走代理),保留手动切换选项
   - name: 国内
     type: select
     proxies:
@@ -264,7 +240,6 @@ proxy-groups:
       - 所有-手动
       - 拒绝
   - {name: 其他, <<: *default}
-  # Block 组:默认拒绝,不继承 default(后者默认走代理)
   - name: Block
     type: select
     proxies:
@@ -277,254 +252,156 @@ proxy-groups:
   - name: 所有-手动
     type: select
     include-all: true
-    filter: "^((?!(直连|拒绝)).)*$"
-
+    exclude-filter: "^(直连|拒绝)$"
   - name: 所有-自动
-    type: url-test
-    include-all: true
-    tolerance: 50
-    interval: 180
-    max-failed-times: 3
-    filter: "^((?!(直连|拒绝)).)*$"
+    <<: *url-test
+    exclude-filter: "^(直连|拒绝)$"
 
   # 香港组
   - name: 香港-故转
-    type: fallback
-    interval: 180
-    max-failed-times: 3
-    lazy: true
+    <<: *fallback
     proxies: [香港-手动, 香港-自动]
   - name: 香港-手动
     type: select
     include-all: true
-    filter: "(?=.*(广港|香港|HK|Hong Kong|🇭🇰|HongKong)).*$"
+    filter: *filter-hk
   - name: 香港-自动
-    type: url-test
-    include-all: true
-    tolerance: 50
-    interval: 180
-    max-failed-times: 3
-    filter: "(?=.*(广港|香港|HK|Hong Kong|🇭🇰|HongKong)).*$"
+    <<: *url-test
+    filter: *filter-hk
 
   # 台湾组
   - name: 台湾-故转
-    type: fallback
-    interval: 180
-    max-failed-times: 3
-    lazy: true
+    <<: *fallback
     proxies: [台湾-手动, 台湾-自动]
   - name: 台湾-手动
     type: select
     include-all: true
-    filter: "(?=.*(广台|台湾|台灣|TW|Tai Wan|🇹🇼|🇨🇳|TaiWan|Taiwan)).*$"
+    filter: *filter-tw
   - name: 台湾-自动
-    type: url-test
-    include-all: true
-    tolerance: 50
-    interval: 180
-    max-failed-times: 3
-    filter: "(?=.*(广台|台湾|台灣|TW|Tai Wan|🇹🇼|🇨🇳|TaiWan|Taiwan)).*$"
+    <<: *url-test
+    filter: *filter-tw
 
   # 日本组
   - name: 日本-故转
-    type: fallback
-    interval: 180
-    max-failed-times: 3
-    lazy: true
+    <<: *fallback
     proxies: [日本-手动, 日本-自动]
   - name: 日本-手动
     type: select
     include-all: true
-    filter: "(?=.*(广日|日本|JP|川日|东京|大阪|泉日|埼玉|沪日|深日|🇯🇵|Japan)).*$"
+    filter: *filter-jp
   - name: 日本-自动
-    type: url-test
-    include-all: true
-    tolerance: 50
-    interval: 180
-    max-failed-times: 3
-    filter: "(?=.*(广日|日本|JP|川日|东京|大阪|泉日|埼玉|沪日|深日|🇯🇵|Japan)).*$"
+    <<: *url-test
+    filter: *filter-jp
 
   # 新加坡组
   - name: 新加坡-故转
-    type: fallback
-    interval: 180
-    max-failed-times: 3
-    lazy: true
+    <<: *fallback
     proxies: [新加坡-手动, 新加坡-自动]
   - name: 新加坡-手动
     type: select
     include-all: true
-    filter: "(?=.*(广新|新加坡|SG|坡|狮城|🇸🇬|Singapore)).*$"
+    filter: *filter-sg
   - name: 新加坡-自动
-    type: url-test
-    include-all: true
-    tolerance: 50
-    interval: 180
-    max-failed-times: 3
-    filter: "(?=.*(广新|新加坡|SG|坡|狮城|🇸🇬|Singapore)).*$"
+    <<: *url-test
+    filter: *filter-sg
 
   # 韩国组
   - name: 韩国-故转
-    type: fallback
-    interval: 180
-    max-failed-times: 3
-    lazy: true
+    <<: *fallback
     proxies: [韩国-手动, 韩国-自动]
   - name: 韩国-手动
     type: select
     include-all: true
-    filter: "(?=.*(广韩|韩国|韓國|KR|首尔|春川|🇰🇷|Korea)).*$"
+    filter: *filter-kr
   - name: 韩国-自动
-    type: url-test
-    include-all: true
-    tolerance: 50
-    interval: 180
-    max-failed-times: 3
-    filter: "(?=.*(广韩|韩国|韓國|KR|首尔|春川|🇰🇷|Korea)).*$"
+    <<: *url-test
+    filter: *filter-kr
 
   # 美国组
   - name: 美国-故转
-    type: fallback
-    interval: 180
-    max-failed-times: 3
-    lazy: true
+    <<: *fallback
     proxies: [美国-手动, 美国-自动]
   - name: 美国-手动
     type: select
     include-all: true
-    filter: "(?=.*(广美|US|美国|纽约|波特兰|达拉斯|俄勒|凤凰城|费利蒙|洛杉|圣何塞|圣克拉|西雅|芝加|🇺🇸|United States)).*$"
+    filter: *filter-us
   - name: 美国-自动
-    type: url-test
-    include-all: true
-    tolerance: 50
-    interval: 180
-    max-failed-times: 3
-    filter: "(?=.*(广美|US|美国|纽约|波特兰|达拉斯|俄勒|凤凰城|费利蒙|洛杉|圣何塞|圣克拉|西雅|芝加|🇺🇸|United States)).*$"
+    <<: *url-test
+    filter: *filter-us
 
   # 英国组
   - name: 英国-故转
-    type: fallback
-    interval: 180
-    max-failed-times: 3
-    lazy: true
+    <<: *fallback
     proxies: [英国-手动, 英国-自动]
   - name: 英国-手动
     type: select
     include-all: true
-    filter: "(?=.*(英国|英|伦敦|UK|United Kingdom|🇬🇧|London)).*$"
+    filter: *filter-uk
   - name: 英国-自动
-    type: url-test
-    include-all: true
-    tolerance: 50
-    interval: 180
-    max-failed-times: 3
-    filter: "(?=.*(英国|英|伦敦|UK|United Kingdom|🇬🇧|London)).*$"
+    <<: *url-test
+    filter: *filter-uk
 
-  # 德国组(新增)
+  # 德国组
   - name: 德国-故转
-    type: fallback
-    interval: 180
-    max-failed-times: 3
-    lazy: true
+    <<: *fallback
     proxies: [德国-手动, 德国-自动]
   - name: 德国-手动
     type: select
     include-all: true
-    filter: "(?=.*(广德|德国|德意志|DE|Germany|Frankfurt|法兰克福|法克福|🇩🇪|Düsseldorf|柏林|Berlin|慕尼黑|Munich)).*$"
+    filter: *filter-de
   - name: 德国-自动
-    type: url-test
-    include-all: true
-    tolerance: 50
-    interval: 180
-    max-failed-times: 3
-    filter: "(?=.*(广德|德国|德意志|DE|Germany|Frankfurt|法兰克福|法克福|🇩🇪|Düsseldorf|柏林|Berlin|慕尼黑|Munich)).*$"
+    <<: *url-test
+    filter: *filter-de
 
-  # 其他组(排除以上地区 + 直连/拒绝)
+  # 其他组(排除以上地区及内置直连/拒绝)
   - name: 其他-故转
-    type: fallback
-    interval: 180
-    max-failed-times: 3
-    lazy: true
+    <<: *fallback
     proxies: [其他-手动, 其他-自动]
   - name: 其他-手动
     type: select
     include-all: true
-    filter: "^((?!(直连|拒绝|广港|香港|HK|Hong Kong|🇭🇰|HongKong|广台|台湾|台灣|TW|Tai Wan|🇹🇼|🇨🇳|TaiWan|Taiwan|广日|日本|JP|川日|东京|大阪|泉日|埼玉|沪日|深日|🇯🇵|Japan|广新|新加坡|SG|坡|狮城|🇸🇬|Singapore|广韩|韩国|韓國|KR|首尔|春川|🇰🇷|Korea|广美|US|美国|纽约|波特兰|达拉斯|俄勒|凤凰城|费利蒙|洛杉|圣何塞|圣克拉|西雅|芝加|🇺🇸|United States|英国|英|伦敦|UK|United Kingdom|🇬🇧|London|广德|德国|德意志|DE|Germany|Frankfurt|法兰克福|法克福|🇩🇪|Düsseldorf|柏林|Berlin|慕尼黑|Munich)).)*$"
+    exclude-filter: *exclude-regions
   - name: 其他-自动
-    type: url-test
-    include-all: true
-    tolerance: 50
-    interval: 180
-    max-failed-times: 3
-    filter: "^((?!(直连|拒绝|广港|香港|HK|Hong Kong|🇭🇰|HongKong|广台|台湾|台灣|TW|Tai Wan|🇹🇼|🇨🇳|TaiWan|Taiwan|广日|日本|JP|川日|东京|大阪|泉日|埼玉|沪日|深日|🇯🇵|Japan|广新|新加坡|SG|坡|狮城|🇸🇬|Singapore|广韩|韩国|韓國|KR|首尔|春川|🇰🇷|Korea|广美|US|美国|纽约|波特兰|达拉斯|俄勒|凤凰城|费利蒙|洛杉|圣何塞|圣克拉|西雅|芝加|🇺🇸|United States|英国|英|伦敦|UK|United Kingdom|🇬🇧|London|广德|德国|德意志|DE|Germany|Frankfurt|法兰克福|法克福|🇩🇪|Düsseldorf|柏林|Berlin|慕尼黑|Munich)).)*$"
+    <<: *url-test
+    exclude-filter: *exclude-regions
 
 # ========================
-# 规则引擎（rules）
+# 规则引擎 (rules)
 # ========================
 rules:
-  # ---- 校园网认证 & 联网检测:最高优先级直连 (Portal/探测不代理) ----
+  # ---- 校园网认证 & 系统联网检测: 最高优先级直连 ----
   - DOMAIN,s.scut.edu.cn,直连
   - IP-CIDR,202.38.210.131/32,直连,no-resolve
+  - DOMAIN,captive.apple.com,直连
   - DOMAIN,connect.rom.miui.com,直连
   - DOMAIN-SUFFIX,msftconnecttest.com,直连
   - DOMAIN-SUFFIX,msftncsi.com,直连
-  # ---- 私网/内网 & 校园网基础设施:最高优先级直连 (避免内网 DNS 被代理) ----
+
+  # ---- 私网/内网: 最高优先级直连 ----
   - IP-CIDR,10.0.0.0/8,直连,no-resolve
   - IP-CIDR,172.16.0.0/12,直连,no-resolve
   - IP-CIDR,192.168.0.0/16,直连,no-resolve
   - IP-CIDR,100.64.0.0/10,直连,no-resolve
   - IP-CIDR,127.0.0.0/8,直连,no-resolve
   - IP-CIDR,169.254.0.0/16,直连,no-resolve
-  # 内网 / 保留域名(localhost、*.local、Tailscale ts.net、路由器管理页等):放在最前,始终直连
   - RULE-SET,Private / Domain,直连
-  # ---- AI ----
 
+  # ---- AI ----
   - RULE-SET,ChatGPT / Domain,ChatGPT
-  # OpenAI 专属的 Arkose 验证码子域名:跟随 ChatGPT 组,网页与验证码同一出口
   - DOMAIN,openai-api.arkoselabs.com,ChatGPT
-  # ---- Claude Enhanced Rules ----
-  # Core Claude domains (精确官方域名)
-  - DOMAIN-SUFFIX,anthropic.com,Claude
-  - DOMAIN-SUFFIX,claude.ai,Claude
-  - DOMAIN-SUFFIX,claude.com,Claude
-  - DOMAIN-SUFFIX,clau.de,Claude
-  - DOMAIN-SUFFIX,claudemcpclient.com,Claude
-  - DOMAIN-SUFFIX,claudeusercontent.com,Claude
-  - DOMAIN,servd-anthropic-website.b-cdn.net,Claude
+  # Claude: 官方 geosite/anthropic 之外的补充域名与直连 IP 段
   - DOMAIN,anthropic.com.cdn.cloudflare.net,Claude
   - DOMAIN,anthropic.auth0.com,Claude
   - DOMAIN,anthropic-com.ghost.io,Claude
-  # Claude IP ranges (AS399358 Anthropic)
   - IP-CIDR,160.79.104.0/21,Claude,no-resolve
-  - IP-CIDR6,2607:6bc0::/32,Claude,no-resolve
-  # 不使用 IP-ASN,399358:它让内核启动依赖 ASN 数据库下载(镜像故障即无法启动)。
-  # 上面两段为 Anthropic 公布的地址段;本组规则都带 no-resolve,只影响直接按 IP 发起的连接。
-  # Optional: Shared telemetry services (可选规则段 - 共享服务有副作用)
-  # 以下域名/关键词被多个互联网服务共享，启用可能影响其他网站
-  # 建议：仅当 Claude 出现连接问题且确认需要时才取消注释
-  # - DOMAIN,cdn.usefathom.com,Claude
-  # - DOMAIN-SUFFIX,sentry.io,Claude
-  # - DOMAIN-SUFFIX,statsigapi.net,Claude
-  # - DOMAIN-SUFFIX,intercom.io,Claude
-  # - DOMAIN-SUFFIX,intercomcdn.com,Claude
-  # - DOMAIN,browser-intake-us5-datadoghq.com,Claude
-  # - DOMAIN-KEYWORD,datadog,Claude
-  # - DOMAIN-KEYWORD,sift,Claude
-  # 官方规则集 geosite/anthropic:补充 claude.app / claude.dev / ant.dev 等新域名;
-  # 另含 Anthropic 专用的 Sentry/Datadog 上报主机(精确主机名,副作用极小)
   - RULE-SET,Claude / Domain,Claude
   - RULE-SET,Gemini / Domain,Gemini
-  - RULE-SET,Grok / Domain,Grok        # xAI 生态(grok.com / x.ai)
-  # 其余 AI(Meta AI/Copilot/Perplexity/Groq 等)→ 其他AI 组
+  - RULE-SET,Grok / Domain,Grok
   - RULE-SET,Groq / Domain,其他AI
-  # Meta AI 只配 meta.ai:geosite/meta 含 facebook/instagram/whatsapp,放在社交规则前会吞掉这三个组
+  # Meta AI 仅匹配 meta.ai / ai.meta.com，避免抢占 Facebook / Instagram / WhatsApp
   - DOMAIN-SUFFIX,meta.ai,其他AI
   - DOMAIN,ai.meta.com,其他AI
-  # Microsoft Copilot:手写精确域名,不用 blackmatrix7 的 Copilot.list。
-  # 那个列表混入了 stripe.com / auth0.com / challenges.cloudflare.com / sentry.io / intercom.io 等
-  # 大量网站共用的支付、登录、验证码服务,以及 DigitalOcean、Vultr 整个 ASN,会让其他网站的
-  # 付款和验证码改走 其他AI 的节点(与网页出口 IP 不一致 → 验证码过不去 / 支付风控)。
-  # 共用服务一律留给通用规则处理;CI 的 scripts/audit_routes.py 每晚校验这一点。
+  # Microsoft Copilot 精确域名，避免误伤共用支付/登录/验证码服务
   - DOMAIN,copilot.microsoft.com,其他AI
   - DOMAIN,sydney.bing.com,其他AI
   - DOMAIN-SUFFIX,edgeservices.bing.com,其他AI
@@ -545,14 +422,13 @@ rules:
   - RULE-SET,Telegram / Domain,Telegram
   - RULE-SET,Telegram / IP,Telegram,no-resolve
   - RULE-SET,WhatsApp / Domain,WhatsApp
+  - DOMAIN-SUFFIX,whatsapp.biz,WhatsApp
   - RULE-SET,Facebook / Domain,Facebook
   - RULE-SET,TikTok / Domain,TikTok
   - RULE-SET,Discord / Domain,Discord
   - RULE-SET,Reddit / Domain,Reddit
 
-  # ---- 国内子集 ----
-  # 放在 AI/社交之后、流媒体/云/游戏之前:Windows/Apple 更新、Steam 国内 CDN、
-  # 亚马逊中国等直连,不消耗代理流量。
+  # ---- 国内子集 (位于 AI/社交之后、流媒体/云/游戏之前，国内 CDN 走直连) ----
   - RULE-SET,Microsoft@cn / Domain,国内
   - RULE-SET,Apple@cn / Domain,国内
   - RULE-SET,Apple-CN / Domain,国内
@@ -567,7 +443,6 @@ rules:
   - RULE-SET,Disney / Domain,Stream Media
   - RULE-SET,HBO / Domain,Stream Media
   - RULE-SET,PrimeVideo / Domain,Stream Media
-  # Crunchyroll / Popcorn 合并为 Anime(统一走 geosite/anime.mrs 动漫合集)
   - RULE-SET,Anime / Domain,Stream Media
 
   # ---- 云/系统 ----
@@ -575,26 +450,24 @@ rules:
   - RULE-SET,Google / IP,Google,no-resolve
   - RULE-SET,Microsoft / Domain,Microsoft
   - RULE-SET,Apple / Domain,Apple
-  - RULE-SET,Apple-Custome / Domain,Apple
   - RULE-SET,Nvidia / Domain,Nvidia
-  # Adobe 等 → Cloud 兜底组
   - RULE-SET,Adobe / Domain,Cloud
-  - RULE-SET,AdobeActivation / Domain,Cloud
 
   # ---- 游戏 ----
   - RULE-SET,Steam / Domain,Games
   - RULE-SET,Epic / Domain,Games
   - RULE-SET,EA / Domain,Games
   - RULE-SET,Blizzard / Domain,Games
+  - DOMAIN-SUFFIX,battlenet.com,Games
   - RULE-SET,UBI / Domain,Games
   - RULE-SET,PlayStation / Domain,Games
-  - RULE-SET,Nintend / Domain,Games
+  - RULE-SET,Nintendo / Domain,Games
+  - DOMAIN-SUFFIX,nintendowifi.net,Games
 
   # ---- Crypto ----
   - RULE-SET,OKX / Domain,Crypto
   - RULE-SET,Bybit / Domain,Crypto
   - RULE-SET,Binance / Domain,Crypto
-  # 加密货币/交易站点域名直配(放入 Crypto 组,位于兜底规则之前,确保优先命中)
   - DOMAIN-SUFFIX,krak.app,Crypto
   - DOMAIN-SUFFIX,kraken.com,Crypto
   - DOMAIN-SUFFIX,bybit.eu,Crypto
@@ -604,40 +477,49 @@ rules:
   - DOMAIN-SUFFIX,myfin.bg,Crypto
   - DOMAIN-SUFFIX,altery.com,Crypto
 
-  # ---- 测试与兜底 ----
+  # ---- 测速与海外查 IP (国内查 IP 站点留给 China 规则直连，保持分流对比准确) ----
   - RULE-SET,Test / Domain,Test
-  # 查 IP / 测节点定向到 Test 组,方便验证节点出口
+  - DOMAIN-SUFFIX,speed.cloudflare.com,Test
   - DOMAIN-SUFFIX,ping0.cc,Test
   - DOMAIN-SUFFIX,ip.sb,Test
   - DOMAIN-SUFFIX,ipinfo.io,Test
   - DOMAIN-SUFFIX,ifconfig.me,Test
-  - DOMAIN-SUFFIX,myip.ipip.net,Test
-  - DOMAIN-SUFFIX,ip138.com,Test
   - DOMAIN-SUFFIX,whatismyip.com,Test
   - DOMAIN-SUFFIX,ipleak.net,Test
   - DOMAIN-SUFFIX,ipaddress.com,Test
-  - DOMAIN-SUFFIX,ip111.cn,Test
   - DOMAIN-SUFFIX,checkip.amazonaws.com,Test
   - DOMAIN-SUFFIX,api.ipify.org,Test
   - DOMAIN-SUFFIX,icanhazip.com,Test
-  - DOMAIN-SUFFIX,ip.3322.net,Test
   - DOMAIN-SUFFIX,ifconfig.co,Test
   - DOMAIN-SUFFIX,ipecho.net,Test
   - DOMAIN-SUFFIX,whatismyipaddress.com,Test
   - DOMAIN-SUFFIX,api-ip.com,Test
   - DOMAIN-SUFFIX,myip.wtf,Test
   - DOMAIN-SUFFIX,ipinfo.cc,Test
-  # 功能性共用服务放行:Advertising.list 会拦截它们,但拦了会坏功能(此前因被 Copilot.list
-  # 误收而一直可用)。Intercom = 网站客服聊天窗口,featuregates.org = Statsig 功能开关。
-  # 走通用规则 国外,与嵌入它们的网页出口一致。纯统计 / 埋点(sentry、segment 等)照常拦截。
+
+  # ---- 直连白名单 & 共用功能放行 (位于去广告规则之前，防止误杀) ----
+  - DOMAIN,ad.12306.cn,国内
   - DOMAIN-SUFFIX,intercom.io,国外
   - DOMAIN-SUFFIX,intercomcdn.com,国外
   - DOMAIN-SUFFIX,featuregates.org,国外
+  - RULE-SET,Synology / Domain,国内
+  - RULE-SET,PT / Domain,国内
+  - RULE-SET,Scholar-CN / Domain,国内
+  # 校园网 IP 授权访问的学术出版商直连 (不把 Sci-Hub / Z-Library 划入直连)
+  - DOMAIN-SUFFIX,sciencedirect.com,国内
+  - DOMAIN-SUFFIX,sciencedirectassets.com,国内
+  - DOMAIN-SUFFIX,elsevier.com,国内
+  - DOMAIN-SUFFIX,els-cdn.com,国内
+  - DOMAIN-SUFFIX,springer.com,国内
+  - DOMAIN-SUFFIX,springerlink.com,国内
+  - DOMAIN-SUFFIX,springernature.com,国内
+  - DOMAIN-SUFFIX,ieee.org,国内
+  - DOMAIN-SUFFIX,acm.org,国内
+  - DOMAIN-SUFFIX,wiley.com,国内
+  - DOMAIN-SUFFIX,tandfonline.com,国内
+
+  # ---- 去广告与兜底 ----
   - RULE-SET,Block / Domain,Block
-  # 直连列表放在全局代理列表之前:群晖 DDNS(myds.me 等)、PT 站,以及 ScienceDirect /
-  # Elsevier / CNKI 等学术站(需校园网 IP 才能访问订阅全文)不再被 Global.list 抢去代理
-  - RULE-SET,Direct / Domain,国内
-  # Proxy/Globe 历史上同指 Global.list 造成重复,这里只保留一条全局代理规则
   - RULE-SET,Proxy / Domain,国外
   - RULE-SET,China / Domain,国内
   - RULE-SET,China / IP,国内,no-resolve
@@ -645,34 +527,22 @@ rules:
   - MATCH,其他
 
 # ========================
-# 规则集提供者
+# 规则集提供者 (全部二进制 .mrs)
 # ========================
 rule-anchor:
   ip: &ip {type: http, interval: 86400, behavior: ipcidr, format: mrs}
   domain: &domain {type: http, interval: 86400, behavior: domain, format: mrs}
-  class: &class {type: http, interval: 86400, behavior: classical, format: text}
 
 rule-providers:
-  # ============================================================================
-  # 规则集来源镜像说明(重要):
-  #   - 主源(默认): gh-proxy.com —— 社区老牌 GitHub 加速镜像。
-  #   - 保底镜像:   ghproxy.freeapp.tech —— CF 搭建的备用加速镜像。
-  #
-  # 当 gh-proxy.com 偶发限流(403/拉取失败)时,可用下面命令把全部规则集
-  # 一键切换到保底镜像(所有 url 仅差域名前缀,已实测兼容):
-  #
-  #   sed -i 's|https://gh-proxy\.com|https://ghproxy.freeapp.tech|g' clash-mi-detail.yaml
-  #
-  # 切换后重新加载客户端 / 重启 Clash Mi 即可。恢复正常后可切回 gh-proxy.com:
-  #
-  #   sed -i 's|https://ghproxy\.freeapp\.tech|https://gh-proxy.com|g' clash-mi-detail.yaml
-  # ============================================================================
+  # 镜像切换(默认 gh-proxy.com，备用 ghproxy.freeapp.tech):
+  #   仓库内: python3 scripts/build_configs.py --mirror backup  (切回用 --mirror primary)
+  #   单文件(Linux/macOS 通用，跳过注释行):
+  #     sed -i.bak '/^[[:space:]]*#/!s|https://gh-proxy\.com|https://ghproxy.freeapp.tech|g' openclash.yaml
+  #     sed -i.bak '/^[[:space:]]*#/!s|https://ghproxy\.freeapp\.tech|https://gh-proxy.com|g' openclash.yaml
   # ---- AI ----
   ChatGPT / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/openai.mrs"}
   Claude / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/anthropic.mrs"}
   Gemini / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/google-gemini.mrs"}
-  X / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/x.mrs"}
-  X / IP: {<<: *ip, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geoip/twitter.mrs"}
   Grok / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/xai.mrs"}
   Groq / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/groq.mrs"}
   Perplexity / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/perplexity.mrs"}
@@ -682,18 +552,21 @@ rule-providers:
   LinuxDo / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/linuxdo.mrs"}
 
   # ---- 社交 ----
+  X / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/x.mrs"}
+  X / IP: {<<: *ip, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geoip/twitter.mrs"}
   Instagram / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/instagram.mrs"}
   Telegram / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/telegram.mrs"}
   Telegram / IP: {<<: *ip, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geoip/telegram.mrs"}
-  WhatsApp / Domain: {<<: *class, url: "https://gh-proxy.com/raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/Whatsapp/Whatsapp.list"}
+  WhatsApp / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/whatsapp.mrs"}
   Facebook / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/facebook.mrs"}
   TikTok / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/tiktok.mrs"}
   Discord / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/discord.mrs"}
   Reddit / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/reddit.mrs"}
 
-  # ---- 国内子集(→ 国内) ----
+  # ---- 国内子集 ----
   Microsoft@cn / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/microsoft@cn.mrs"}
   Apple@cn / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/apple@cn.mrs"}
+  Apple-CN / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/apple-cn.mrs"}
   Steam@cn / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/steam@cn.mrs"}
   Amazon@cn / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/amazon@cn.mrs"}
 
@@ -704,9 +577,7 @@ rule-providers:
   Spotify / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/spotify.mrs"}
   Disney / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/disney.mrs"}
   HBO / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/hbo.mrs"}
-  # 只取 Prime Video:geosite/amazon 含 +.amazonaws.com / +.cloudfront.net,会把大量无关网站送进流媒体组
   PrimeVideo / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/primevideo.mrs"}
-  # Crunchyroll/Popcorn 无独立规则集,合并为 Anime 统一走 geosite/anime.mrs(动漫合集,含 ACG 站点)
   Anime / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/anime.mrs"}
 
   # ---- 云/系统 ----
@@ -714,33 +585,30 @@ rule-providers:
   Google / IP: {<<: *ip, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geoip/google.mrs"}
   Microsoft / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/microsoft.mrs"}
   Apple / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/apple.mrs"}
-  # apple-cn 与 apple@cn 互有对方没有的条目,两者都送 国内
-  Apple-CN / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/apple-cn.mrs"}
-  Apple-Custome / Domain: {<<: *class, url: "https://gh-proxy.com/raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/Apple/Apple.list"}
   Nvidia / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/nvidia.mrs"}
   Adobe / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/adobe.mrs"}
-  AdobeActivation / Domain: {<<: *class, url: "https://gh-proxy.com/raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/AdobeActivation/AdobeActivation.list"}
 
   # ---- 游戏 ----
   Steam / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/steam.mrs"}
   Epic / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/epicgames.mrs"}
   EA / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/ea.mrs"}
-  Blizzard / Domain: {<<: *class, url: "https://gh-proxy.com/raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/Blizzard/Blizzard.list"}
+  Blizzard / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/blizzard.mrs"}
   UBI / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/ubisoft.mrs"}
   PlayStation / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/playstation.mrs"}
-  Nintend / Domain: {<<: *class, url: "https://gh-proxy.com/raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/Nintendo/Nintendo.list"}
+  Nintendo / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/nintendo.mrs"}
 
   # ---- Crypto ----
   OKX / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/okx.mrs"}
   Bybit / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/bybit.mrs"}
   Binance / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/binance.mrs"}
 
-  # ---- 兜底 ----
-  Test / Domain: {<<: *class, url: "https://gh-proxy.com/raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/Speedtest/Speedtest.list"}
-  Block / Domain: {<<: *class, url: "https://gh-proxy.com/raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/Advertising/Advertising.list"}
-  Proxy / Domain: {<<: *class, url: "https://gh-proxy.com/raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/Global/Global.list"}
-  # Globe 已并入 Proxy(原同指 Global.list),仅保留一个全局代理 provider
-  Direct / Domain: {<<: *class, url: "https://gh-proxy.com/raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/Direct/Direct.list"}
+  # ---- 测速、直连与兜底 ----
+  Test / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/speedtest.mrs"}
+  Synology / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/synology.mrs"}
+  PT / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/category-pt.mrs"}
+  Scholar-CN / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/category-scholar-cn.mrs"}
+  Block / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/category-ads-all.mrs"}
+  Proxy / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/geolocation-!cn.mrs"}
   China / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/cn.mrs"}
   China / IP: {<<: *ip, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geoip/cn.mrs"}
   Private / Domain: {<<: *domain, url: "https://gh-proxy.com/github.com/metacubex/meta-rules-dat/raw/refs/heads/meta/geo/geosite/private.mrs"}

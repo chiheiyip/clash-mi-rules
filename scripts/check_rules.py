@@ -1,25 +1,20 @@
 #!/usr/bin/env python3
 """clash-mi-rules rule-source URL availability check.
 
-Scans every *.yaml at repo root, extracts all rule-provider URLs, the
-geox-url GEO database URLs and the health-check probe URL, and verifies each
-returns HTTP 2xx/3xx.
-
-This is the "rules URL 可用性检查" that CI runs on schedule so a silently
-broken mirror (e.g. gh-proxy.com outage) surfaces instead of only failing on
-deployment day.
+Scans every *.yaml at repo root, extracts all rule-provider URLs, geox-url
+entries, and health-check probe URLs (from proxy-providers and proxy-groups),
+and verifies each returns HTTP 2xx/3xx with non-HTML content for rule/GEO files.
 
 gh-proxy.com occasionally rate-limits CI runners (403). Each URL is therefore
-retried with backoff; if the primary mirror still fails, the same path is
-tried on the backup mirror documented in the configs. A URL that only works
-on the backup mirror is reported as a warning (the configs still point at the
-primary, so switching may be needed) but does not fail the run.
+retried with backoff; if the configured mirror still fails, the same path is
+tried on the alternate mirror. A URL that only works on the alternate mirror is
+reported as a warning but does not fail the run.
 
 Usage:
     python3 scripts/check_rules.py [--timeout 15] [--retries 3] [config.yaml ...]
 
-Exit code 0 = every URL reachable (possibly via the backup mirror).
-Non-zero = at least one URL unreachable on every mirror.
+Exit code 0 = every URL reachable (possibly via the alternate mirror).
+Non-zero = parse error or at least one URL unreachable on every mirror.
 """
 import argparse
 import concurrent.futures as cf
@@ -32,59 +27,86 @@ import urllib.request
 
 import yaml
 
-PRIMARY_PREFIX = "https://gh-proxy.com/"
-BACKUP_PREFIX = "https://ghproxy.freeapp.tech/"
-HEALTH_URL = "http://www.gstatic.com/generate_204"
+from common import BACKUP_MIRROR, PRIMARY_MIRROR, REPO, USER_AGENT
+
+PRIMARY_PREFIX = PRIMARY_MIRROR + "/"
+BACKUP_PREFIX = BACKUP_MIRROR + "/"
 RETRYABLE_HTTP = {403, 408, 429, 500, 502, 503, 504}
+HEAD_FALLBACK_CODES = {400, 403, 405, 501}
+DATA_EXTENSIONS = (".mrs", ".list", ".yaml", ".yml", ".dat", ".mmdb", ".metadb")
 
-UA = ("clash-mi-rules-ci/1.0 (+https://github.com/chiheiyip/clash-mi-rules) "
-      "(rule-source availability check)")
-
+UA = f"{USER_AGENT} (rule-source availability check)"
 IN_GITHUB_ACTIONS = os.environ.get("GITHUB_ACTIONS") == "true"
 
 
-def collect_urls(paths):
+def collect_urls(paths: list):
     urls = set()
+    parse_errors = []
     for p in paths:
         try:
-            data = yaml.safe_load(open(p, encoding="utf-8"))
-        except Exception:  # validate.py reports the parse error; skip here
+            with open(p, encoding="utf-8") as fh:
+                data = yaml.safe_load(fh)
+        except Exception as e:  # noqa: BLE001
+            parse_errors.append(f"{p}: YAML parse failed: {e}")
             continue
+        if not isinstance(data, dict):
+            parse_errors.append(f"{p}: top-level YAML is not a mapping")
+            continue
+
         for cfg in (data.get("rule-providers") or {}).values():
             u = (cfg or {}).get("url")
-            if u and u.startswith(("https://", "http://")):
+            if isinstance(u, str) and u.startswith(("https://", "http://")):
                 urls.add(u)
         for u in (data.get("geox-url") or {}).values():
             if isinstance(u, str) and u.startswith(("https://", "http://")):
                 urls.add(u)
-    # always also probe the latency/health URL so a broken probe target is caught
-    urls.add(HEALTH_URL)
-    return urls
+        for pcfg in (data.get("proxy-providers") or {}).values():
+            hc = (pcfg or {}).get("health-check") or {}
+            u = hc.get("url")
+            if isinstance(u, str) and u.startswith(("https://", "http://")):
+                urls.add(u)
+        for g in data.get("proxy-groups") or []:
+            u = (g or {}).get("url")
+            if isinstance(u, str) and u.startswith(("https://", "http://")):
+                urls.add(u)
+    return urls, parse_errors
 
 
-def probe_once(url, timeout):
+def _looks_like_html_error(url: str, headers) -> bool:
+    """Catch mirrors returning HTTP 200 HTML block/captcha pages for data files."""
+    path_part = url.split("?", 1)[0].lower()
+    if not path_part.endswith(DATA_EXTENSIONS):
+        return False
+    ctype = (headers.get("Content-Type") or "").lower()
+    return "text/html" in ctype
+
+
+def probe_once(url: str, timeout: int):
     """One HEAD (falling back to a 1-byte ranged GET). Returns (ok, info, retryable)."""
     try:
         req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": UA})
         with urllib.request.urlopen(req, timeout=timeout) as r:
+            if _looks_like_html_error(url, r.headers):
+                return False, f"{r.status} text/html (unexpected HTML)", True
             return r.status < 400, f"{r.status}", False
     except urllib.error.HTTPError as e:
-        if e.code not in (403, 405):
+        if e.code not in HEAD_FALLBACK_CODES:
             return False, f"HTTP {e.code}", e.code in RETRYABLE_HTTP
-        # some mirrors reject HEAD: retry as a ranged GET so large lists aren't downloaded
         try:
             g = urllib.request.Request(url, headers={"User-Agent": UA, "Range": "bytes=0-0"})
             with urllib.request.urlopen(g, timeout=timeout) as r:
+                if _looks_like_html_error(url, r.headers):
+                    return False, f"GET {r.status} text/html (unexpected HTML)", True
                 return r.status < 400, f"GET {r.status}", False
         except urllib.error.HTTPError as e2:
             return False, f"HEAD {e.code} / GET {e2.code}", e2.code in RETRYABLE_HTTP
         except Exception as e2:  # noqa: BLE001
             return False, f"HEAD {e.code} / GET {type(e2).__name__}", True
-    except Exception as e:  # noqa: BLE001  (timeouts, resets, DNS)
+    except Exception as e:  # noqa: BLE001
         return False, f"{type(e).__name__}: {e}", True
 
 
-def probe(url, timeout, retries):
+def probe(url: str, timeout: int, retries: int):
     info = ""
     for attempt in range(retries):
         ok, info, retryable = probe_once(url, timeout)
@@ -95,30 +117,42 @@ def probe(url, timeout, retries):
     return False, info
 
 
-def check(url, timeout, retries):
-    """Returns (url, status, info) with status in {"ok", "backup", "bad"}."""
+def _alternate_mirror_url(url: str):
+    if url.startswith(PRIMARY_PREFIX):
+        return BACKUP_PREFIX + url[len(PRIMARY_PREFIX):], BACKUP_PREFIX
+    if url.startswith(BACKUP_PREFIX):
+        return PRIMARY_PREFIX + url[len(BACKUP_PREFIX):], PRIMARY_PREFIX
+    return None, None
+
+
+def check(url: str, timeout: int, retries: int):
+    """Returns (url, status, info, alt_prefix) with status in {'ok', 'backup', 'bad'}."""
     ok, info = probe(url, timeout, retries)
     if ok:
-        return url, "ok", info
-    if url.startswith(PRIMARY_PREFIX):
-        alt = BACKUP_PREFIX + url[len(PRIMARY_PREFIX):]
+        return url, "ok", info, ""
+    alt, alt_prefix = _alternate_mirror_url(url)
+    if alt:
         alt_ok, alt_info = probe(alt, timeout, retries)
         if alt_ok:
-            return url, "backup", f"primary: {info}; backup mirror: {alt_info}"
-        return url, "bad", f"primary: {info}; backup mirror: {alt_info}"
-    return url, "bad", info
+            return url, "backup", f"configured: {info}; alternate: {alt_info}", alt_prefix
+        return url, "bad", f"configured: {info}; alternate: {alt_info}", alt_prefix
+    return url, "bad", info, ""
 
 
-def main():
-    ap = argparse.ArgumentParser()
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--timeout", type=int, default=15)
     ap.add_argument("--retries", type=int, default=3)
     ap.add_argument("configs", nargs="*")
     args = ap.parse_args()
 
-    repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    paths = args.configs or sorted(glob.glob(os.path.join(repo, "*.yaml")))
-    urls = sorted(collect_urls(paths))
+    paths = args.configs or sorted(glob.glob(os.path.join(REPO, "*.yaml")))
+    urls, parse_errors = collect_urls(paths)
+    if parse_errors:
+        for msg in parse_errors:
+            print(f"[error] {msg}", file=sys.stderr)
+        return 1
+    urls = sorted(urls)
     if not urls:
         print("no URLs found to check")
         return 1
@@ -127,17 +161,19 @@ def main():
     with cf.ThreadPoolExecutor(max_workers=12) as pool:
         futs = [pool.submit(check, u, args.timeout, args.retries) for u in urls]
         for fut in cf.as_completed(futs):
-            url, status, info = fut.result()
+            url, status, info, alt_prefix = fut.result()
             counts[status] += 1
             label = {"ok": "ok    ", "backup": "BACKUP", "bad": "BAD   "}[status]
             print(f"[{label}] {url}  ({info})")
             if IN_GITHUB_ACTIONS and status == "backup":
-                print(f"::warning title=Primary mirror failed::{url} only reachable via {BACKUP_PREFIX}")
+                print(f"::warning title=Primary mirror failed::{url} only reachable via {alt_prefix}")
             elif IN_GITHUB_ACTIONS and status == "bad":
                 print(f"::error title=Rule source unreachable::{url} ({info})")
 
-    print(f"\n{counts['ok']} OK / {counts['backup']} via backup mirror / "
-          f"{counts['bad']} BAD of {len(urls)} URL(s)")
+    print(
+        f"\n{counts['ok']} OK / {counts['backup']} via alternate mirror / "
+        f"{counts['bad']} BAD of {len(urls)} URL(s)"
+    )
     return 1 if counts["bad"] else 0
 
 
