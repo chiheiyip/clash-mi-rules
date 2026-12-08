@@ -60,7 +60,22 @@ www.amazon.cn                 国内
 # 4) Service groups
 chatgpt.com                   ChatGPT
 claude.ai                     Claude
+claude.com                    Claude
+platform.claude.com           Claude      # OAuth token exchange / refresh
+sso.claude.com                Claude
+downloads.claude.ai           Claude
 api.anthropic.com             Claude
+mcp-proxy.anthropic.com       Claude
+bridge.claudeusercontent.com  Claude
+abc.frame.claudeusercontent.com Claude
+widget.claudemcpcontent.com   Claude
+abc.livepreview.claude.app    Claude
+http-intake.logs.us5.datadoghq.com Claude
+browser-intake-us5-datadoghq.com   Claude
+claude.googleapis.com         Claude      # GCP Anthropic-managed gateway
+anthropic.skilljar.com        Claude
+modelcontextprotocol.io       Claude
+cdn.usefathom.com             Claude
 gemini.google.com             Gemini
 aistudio.google.com           Gemini
 grok.com                      Grok

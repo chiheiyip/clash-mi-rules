@@ -81,6 +81,7 @@ These probe rules are safe to keep on ordinary networks as well.
 
 - Global: `所有-手动` / `所有-自动`
 - Per region (`手动` + `自动` + `故转`): `香港` / `台湾` / `日本` / `新加坡` / `韩国` / `美国` / `英国` / `德国` / `其他`
+- **AI region-safety defaults**: `ChatGPT`, `Claude`, `Gemini`, `Grok`, and `其他AI` use `&ai-default`, defaulting to `美国-手动` with `所有-自动`, Hong Kong groups, and `直连` excluded to avoid cold-start or subscription-rename fallback into unsupported regions. When configuring terminal proxy env vars for Claude Code without TUN, use `HTTP_PROXY`/`HTTPS_PROXY=http://127.0.0.1:7893` (Claude Code does not support SOCKS proxies).
 
 ## Routing Order
 

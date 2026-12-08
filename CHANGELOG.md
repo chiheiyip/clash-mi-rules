@@ -6,6 +6,21 @@ that they stay in sync.
 
 三份配置由 `templates/base.yaml` 经 `scripts/build_configs.py` 统一生成，CI 会强制校验同步。
 
+## v0.2.1 (2026-12-08)
+
+### Claude & AI Routing / Claude 与 AI 分流加固
+- **AI proxy-group region safety (`&ai-default`)**: switch `ChatGPT`, `Claude`,
+  `Gemini`, `Grok`, and `其他AI` off `&default` to a dedicated `&ai-default`
+  template defaulting to `美国-手动`, with `所有-自动`, Hong Kong groups, and
+  `直连` removed to prevent cold-start latency selection or subscription-rename
+  fallback into unsupported regions. Enforced offline by `scripts/validate.py`.
+- **Claude routing completeness**: add Anthropic's second official inbound IPv4
+  range (`153.61.224.0/22`), Claude Code's error-reporting host
+  (`browser-intake-us5-datadoghq.com`), GCP Anthropic-managed gateway
+  (`claude.googleapis.com`), `anthropic.skilljar.com`,
+  `modelcontextprotocol.io`, and `cdn.usefathom.com`; expand
+  `scripts/route_expectations.txt` to guard 16 critical Claude endpoints in CI.
+
 ## v0.2.0 (2026-12-08)
 
 ### Security / 安全加固
