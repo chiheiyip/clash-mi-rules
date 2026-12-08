@@ -1,11 +1,9 @@
 # Routing expectations checked by scripts/audit_routes.py (CI, nightly + every change).
 # Format: <domain> <expected group>[|<alternative group>...]   # comment
 #
-# 1) Shared payment / login / CAPTCHA services must take the GENERAL route
+# 1) Shared payment / login / CAPTCHA / CDN services must take the GENERAL route
 #    (国外 or 其他, both default to 所有-自动), i.e. the same exit as the websites
-#    that embed them. If a service-specific list ever captures one of these,
-#    the site and its CAPTCHA / payment leave from different IPs -> CAPTCHA
-#    loops, payment risk-control. That is exactly what Copilot.list did.
+#    that embed them.
 js.stripe.com                 国外|其他
 api.stripe.com                国外|其他
 checkout.stripe.com           国外|其他
@@ -18,28 +16,38 @@ challenges.cloudflare.com     国外|其他
 hcaptcha.com                  国外|其他
 js.hcaptcha.com               国外|其他
 client-api.arkoselabs.com     国外|其他
-# ...but a service's OWN captcha subdomain follows that service (same exit as its pages)
+# Service-specific CAPTCHA subdomains follow their own service group
 openai-api.arkoselabs.com     ChatGPT
 github-api.arkoselabs.com     GitHub
 api.funcaptcha.com            国外|其他
 widget.intercom.io            国外|其他   # support-chat widget: must load, not be blocked
 js.intercomcdn.com            国外|其他
 featuregates.org              国外|其他   # Statsig feature flags: must load
+# Shared CDNs must NOT be hijacked by Apple / Adobe / WhatsApp
+a123.akadns.net               国外|其他
+k.sni.global.fastly.net       国外|其他
 # reCAPTCHA is served from google.com as well, so it shares the Google group
 www.recaptcha.net             Google
 
-# 2) LAN / home / campus: always direct
+# 2) LAN / home / campus / anti-false-positive whitelist: always direct
 localhost                     直连
 nas.local                     直连
 node.ts.net                   直连        # Tailscale MagicDNS
 router.asus.com               直连
 s.scut.edu.cn                 直连        # campus portal
+captive.apple.com             直连        # iOS / macOS captive portal probe
 connect.rom.miui.com          直连
 www.msftconnecttest.com       直连
+ad.12306.cn                   国内        # must not be blocked by ads list
+dizhensubao.getui.com         国内|其他   # earthquake alert push: must not be blocked
+fairplay.l.qq.com             国内        # QQ Video DRM: must not be blocked
 mycloud.myds.me               国内        # Synology DDNS
 www.sciencedirect.com         国内        # campus-IP licensed full text
 www.elsevier.com              国内
+link.springer.com             国内
+ieeexplore.ieee.org           国内
 www.cnki.net                  国内
+sci-hub.se                    国外|其他   # must stay proxied, not pulled into direct scholar
 
 # 3) China-side downloads: direct, not through the airport
 cn.bing.com                   国内
@@ -64,6 +72,7 @@ linux.do                      LinuxDo
 x.com                         X
 instagram.com                 Instagram   # must not be captured by an AI list
 facebook.com                  Facebook
+graph.facebook.com            Facebook    # must not be hijacked by WhatsApp
 web.whatsapp.com              WhatsApp
 telegram.org                  Telegram
 www.tiktok.com                TikTok
@@ -86,11 +95,16 @@ conntest.nintendowifi.net     Games
 www.okx.com                   Crypto
 www.binance.com               Crypto
 www.speedtest.net             Test
+fast.com                      Netflix     # Netflix Open Connect speed test
+speed.cloudflare.com          Test
 
-# 5) Mainland sites direct, generic foreign sites via the general route
+# 5) Mainland sites & CN IP checkers direct; generic foreign sites via general route
 www.baidu.com                 国内
 www.bilibili.com              国内
 www.taobao.com                国内
 mp.weixin.qq.com              国内
+myip.ipip.net                 国内
+ip111.cn                      国内
+ip138.com                     国内
 www.wikipedia.org             国外|其他
 www.bbc.com                   国外|其他

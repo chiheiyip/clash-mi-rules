@@ -2,194 +2,155 @@
 
 English | [中文文档](README_zh.md)
 
-A refined, ready-to-use Clash Mi / Mihomo (Clash.Meta) routing configuration with **fine-grained traffic splitting**, stable `url-test` + `fallback` strategy, and well-maintained upstream rule sources.
+A refined, ready-to-use Clash Mi / Mihomo (Clash.Meta) routing configuration with **fine-grained traffic splitting**, stable `url-test` + `fallback` strategy, and 100% binary `.mrs` rule sets from [`MetaCubeX/meta-rules-dat`](https://github.com/MetaCubeX/meta-rules-dat).
 
-完全为 **Clash Mi / Mihomo (Clash.Meta)** 内核调校的细化分流配置,开箱即用,规则来源全部换成主流权威上游(meta-rules-dat `.mrs` + blackmatrix7 `.list`)。
+## Features
 
-## Features / 特性
+- **Fine-grained splitting**: separate policy groups for AI, social, streaming, cloud, gaming, crypto, and testing.
+- **Stable strategy**: `url-test` + `fallback` (no experimental `smart`/LightGBM), reliable on any Mihomo kernel including Clash Mi and OpenClash.
+- **Three-tier region groups**: `手动 (manual) + 自动 (url-test) + 故转 (fallback)` for each region, with case-insensitive, word-boundary regex matching.
+- **100% binary `.mrs` rule sets**: exclusively from `MetaCubeX/meta-rules-dat` — actively maintained daily, compact in router RAM/CPU, and zero GEO database downloads required at startup.
+- **Single-source template + automated CI**: all three configs are generated from [`templates/base.yaml`](templates/base.yaml) via [`scripts/build_configs.py`](scripts/build_configs.py) and checked nightly in CI.
 
-- ✅ **Fine-grained splitting**: AI / social / streaming / cloud / gaming / crypto are split into separate groups.
-- ✅ **Stable strategy**: `url-test` + `fallback`, no experimental `smart`/LightGBM — reliable on any Mihomo kernel (Clash Mi included).
-- ✅ **Auto node preference**: per-country groups with `手动 (manual) + 自动 (auto url-test) + 故转 (failover fallback)`.
-- ✅ **Fresh rule sources**: only `metacubex/meta-rules-dat` (`.mrs`) and `blackmatrix7/ios_rule_script` (`.list`); no unmaintained personal lists.
-- ✅ **Rule-set URLs checked nightly in CI** (with retry and a backup mirror).
-
-## Files / 文件
+## Files
 
 | File | Description |
 |------|-------------|
-| `clash-mi-detail.yaml` | General config for any ClashMi/Mihomo client (mobile/desktop). Includes campus-network portal protection. |
-| `openclash.yaml` | **Cudy daily-use** config (no exit-node). Based on `clash-mi-detail.yaml` + IPv6 off + `router_self_proxy=0`. |
-| `openclash-backnode.yaml` | **Cudy exit-node** config. `openclash.yaml` + VLESS WebSocket listener on `127.0.0.1:10443` (for Cloudflare Tunnel / campus exit). |
+| `clash-mi-detail.yaml` | General config for Clash Mi / Mihomo on mobile and desktop (`allow-lan: false`, `127.0.0.1` controller/DNS, IPv6 enabled). |
+| `openclash.yaml` | **Router / OpenClash daily-use** config (no exit-node). IPv6 disabled, `find-process-mode: "off"`, `lan-allowed-ips` restricted to private networks, requires `router_self_proxy=0`. |
+| `openclash-backnode.yaml` | **Router / OpenClash campus exit-node** config. Adds a local `127.0.0.1:10443` VLESS+WS listener (for Cloudflare Tunnel) guarded by `sub-rules.backnode-egress` to block loopback/LAN access. |
+| `templates/base.yaml` | Single-source template used by `scripts/build_configs.py` to generate the three root YAML configs. |
 
-### Campus-network portal protection / 校园网认证适配
+### Campus-Network Portal & Connectivity Protection
 
-All three configs exclude the campus authentication portal and network-connectivity probes from proxying (top-priority `直连` rules):
+All three configs exclude the campus authentication portal and OS connectivity probes from proxying (top-priority `直连` rules and `fake-ip-filter`):
 
-- `fake-ip-filter`: `s.scut.edu.cn`, `connect.rom.miui.com`, `+.msftconnecttest.com`, `+.msftncsi.com`
-- `rules:` top: `DOMAIN,s.scut.edu.cn`, `IP-CIDR,202.38.210.131/32`, `DOMAIN,connect.rom.miui.com`, `DOMAIN-SUFFIX,msftconnecttest.com`, `DOMAIN-SUFFIX,msftncsi.com` → `直连`
+- `fake-ip-filter`: `+.lan`, `+.local`, `rule-set:Private / Domain`, `rule-set:China / Domain`, `s.scut.edu.cn`, `captive.apple.com`, `connect.rom.miui.com`, `+.msftconnecttest.com`, `+.msftncsi.com`
+- Top `rules:`: `DOMAIN,s.scut.edu.cn`, `IP-CIDR,202.38.210.131/32`, `DOMAIN,captive.apple.com`, `DOMAIN,connect.rom.miui.com`, `DOMAIN-SUFFIX,msftconnecttest.com`, `DOMAIN-SUFFIX,msftncsi.com` → `直连`
 
-These portal/probe entries (Portal, MIUI/MSFT connectivity check) are safe to keep on any normal network — they only exclude known probe domains from proxying and do not break ordinary connectivity.
+These probe rules are safe to keep on ordinary networks as well.
 
-Cudy/OpenClash variants additionally set top-level `ipv6: false` and `dns.ipv6: false`, and require **OpenClash UCI `router_self_proxy=0`** so the router's own campus auto-login script and system traffic are not transparently proxied.
+### Static DNS & Portability
 
-#### Portability principle / 可移植原则
+- All three configs use fixed public DNS (`223.5.5.5` + `119.29.29.29`) for `default-nameserver`, `nameserver`, `proxy-server-nameserver`, and `direct-nameserver` — no `dhcp://`, `system`, or device-specific interface bindings (`#apclix0`), preventing DNS loops and keeping configs portable across any WAN type (`eth` / `pppoe` / `wwan` / `usb` / `apcli`).
+- `enhanced-mode: fake-ip` lets proxied domains resolve remotely on the proxy exit, so no direct overseas DoT `fallback` or `GeoIP.metadb` is required at startup.
+- **OpenClash runtime note**: if `/etc/openclash/openclash.yaml` shows `dhcp://...` after startup even though the source YAML has none, disable **DNS override / append WAN DNS** in OpenClash settings.
+- **Optional interface binding on Cudy**: if your router's campus WAN egress is specifically `apclix0`, bind locally on the router (`'223.5.5.5#apclix0'`, `'119.29.29.29#apclix0'`) rather than modifying the portable template.
 
-The three configs never hard-code a device interface (e.g. `#apclix0`) in the DNS section, so they work across phones, PCs, routers, and any WAN type (`eth` / `pppoe` / `wwan` / `usb` / `apcli`). DNS normally uses plain IPs with Mihomo fallback / split rules.
-
-#### Static DNS / no DHCP recursion / 静态 DNS · 无 DHCP 递归
-
-All three configs keep the DNS upstream **static, explicit and DHCP-recursion-free**: `nameserver`, `default-nameserver`, `proxy-server-nameserver` and `direct-nameserver` use only fixed public DNS (`223.5.5.5` + `119.29.29.29`; `clash-mi-detail.yaml` also adds `tls://1.1.1.1` / `tls://8.8.8.8` as `fallback`). Never insert `dhcp://`, `dhcp://apclix0`, `system`, the campus-gateway DNS, or any DNS dynamically obtained from WAN DHCP — those create a DNS upstream loop and cause `7874` query pile-up, timeouts and high CPU.
-
-`respect-rules` is intentionally left off / unconfigured.
-
-> **OpenClash runtime gotcha:** if `/etc/openclash/openclash.yaml` still shows `dhcp://"apclix0"` (or other WAN DNS) after startup even though the source YAML has none, that is OpenClash itself appending WAN/DHCP DNS during its startup phase. Fix it in **OpenClash settings → disable “DNS override / append WAN DNS”**, not in the source YAML — otherwise the loop keeps being re-injected at runtime.
-
-#### Campus / Cudy interface binding / 接口绑定说明
-
-This repository is the campus/Cudy deployment itself — the three configs **are** the Cudy campus local-deployment configs, not a separate “local” variant. The DNS upstreams are left as bare public IPs so they stay portable across the WAN type the router actually uses (`eth` / `pppoe` / `wwan` / `usb` / `apcli`).
-
-When you deploy on a Cudy whose campus Wi-Fi WAN egress really is the `apclix0` interface (e.g. a 4G module wired to a campus Wi-Fi AP), you can force DNS out of the campus WAN by binding the upstreams to that interface:
-
-```yaml
-# in the dns: section of any config
-nameserver:
-  - '223.5.5.5#apclix0'
-  - '119.29.29.29#apclix0'
-# do the same for default-nameserver / proxy-server-nameserver / direct-nameserver
-#   if you need the same interface binding there.
-```
-
-This small overlay is intentionally not shipped as a fourth config file to avoid long-term drift across 3–4 large configs. Apply it locally on your Cudy when deploying, or keep it as a short README note.
-
-> For `clash-mi-detail.yaml` (IPv6 enabled), the private-network direct rules include IPv6 (`::1/128`, `fc00::/7`, `fe80::/10`). The two OpenClash configs have global IPv6 off, so they keep IPv4-private direct rules only.
-
-## Download Clash Mi / 下载 Clash Mi
-
-This config is built for **Clash Mi** (a Clash/Mihomo GUI client). Get it here:
+## Download Clash Mi
 
 - Official site: <https://clashmi.app>
-- GitHub Releases (all platforms): <https://github.com/KaringX/clashmi/releases/latest>
-  - Windows: `clashmi_*_windows_x64.exe` / `.zip`
-  - macOS: `clashmi_*_macos_universal.dmg`
-  - Linux: `clashmi_*_linux_amd64.deb` / `.rpm` / `.AppImage`
-  - Android: `clashmi_*_android_arm64-v8a.apk` (or arm / armeabi-v7a)
-- iOS (App Store, search “clash mi”): <https://apps.apple.com/us/app/clash-mi/id6744321968>
+- GitHub Releases: <https://github.com/KaringX/clashmi/releases/latest>
+- iOS App Store: <https://apps.apple.com/us/app/clash-mi/id6744321968>
 
-> Any other site claiming to be Clash Mi is unofficial. Only use `clashmi.app` or the official GitHub Releases.
+> Only trust `clashmi.app`, the official GitHub Releases, or the official App Store listing.
 
-## Quick Start / 快速开始
+## Quick Start
 
-### General client (Clash Mi / Mihomo)
+### General Client (Clash Mi / Mihomo)
 
 1. Open `clash-mi-detail.yaml`.
-2. In `proxy-providers`, replace `url: "机场订阅地址"` with your real airport (provider) subscription URL, and rename `机场名称`.
-3. (Optional) Change `secret` (placeholder) to your own strong password if you care.
-4. Import the file into Clash Mi (or any Mihomo client) as a config / override subscription.
+2. In `proxy-providers`, replace `"机场A订阅地址"` / `"机场B订阅地址"` with your real subscription URL(s) (and rename `机场名称1` / `机场名称2`, or remove the unused second block).
+3. Replace `secret: "CHANGE_ME_TO_A_LONG_RANDOM_SECRET"` with a strong random password.
+4. Import into Clash Mi (or any Mihomo client).
+   - By default, `clash-mi-detail.yaml` sets `allow-lan: false` and binds `external-controller` and DNS to `127.0.0.1` so devices on shared Wi-Fi cannot use your proxy or query the API. If you explicitly need LAN sharing, enable `allow-lan: true` together with `authentication` and `lan-allowed-ips`.
 
-### Cudy / OpenClash (campus exit node)
+### Router / OpenClash
 
-1. **Daily use (no exit-node):** import `openclash.yaml`. Set OpenClash UCI `router_self_proxy=0`, both `ipv6` flags already `false`.
-2. **Campus exit-node (Cloudflare Tunnel → VLESS/WS):** import `openclash-backnode.yaml`. Replace the `YOUR_VLESS_UUID_PLACEHOLDER` UUID with the real UUID issued to ClashMi by XBoard, then point Cloudflare Tunnel public host `tunnel.freeapp.tech` → HTTP → `127.0.0.1:10443` (path left empty). Client node: VLESS, host `tunnel.freeapp.tech:443`, transport WebSocket, path `/`, TLS on, SNI/Host `tunnel.freeapp.tech`, Flow empty, Reality off.
+1. **Daily use (`openclash.yaml`)**: fill in `proxy-providers` and replace `secret` with a strong random password. In OpenClash settings, set UCI `router_self_proxy=0` and disable "DNS override / append WAN DNS".
+2. **Campus exit-node (`openclash-backnode.yaml`)**: in addition to the above:
+   - **Mandatory**: replace `"YOUR_VLESS_UUID_PLACEHOLDER"` with a newly generated random UUIDv4. Do **not** deploy with the placeholder — Mihomo maps arbitrary non-UUID strings into deterministic UUIDv5 IDs rather than rejecting them.
+   - Point your Cloudflare Tunnel public hostname (e.g. `tunnel.example.com`) → HTTP → `127.0.0.1:10443` (leave path empty).
+   - Client node settings: VLESS, host `tunnel.example.com:443`, transport WebSocket, path `/`, TLS on, SNI/Host `tunnel.example.com`, Flow empty, Reality off.
+   - Inbound VLESS traffic is filtered by `sub-rules.backnode-egress`, which rejects `localhost`, `127.0.0.0/8`, `169.254.0.0/16`, `192.168.0.0/16`, `::1/128`, `fc00::/7`, and `fe80::/10` before routing the rest `直连`.
 
-## Group Layout / 分组结构
+## Group Layout
 
-### Business Groups / 业务分流组 (31)
+### Business Groups (31)
 
-- **AI (5)**: ChatGPT / Claude / Gemini / Grok (xAI: grok.com, x.ai) / 其他AI (Groq, Copilot, Meta AI, Perplexity…)
-  - **Claude**: hand-written official domains (anthropic.com, claude.ai, claude.com, clau.de, claudemcpclient.com, claudeusercontent.com, CDN endpoints, Auth0), IP ranges (160.79.104.0/21, 2607:6bc0::/32; no `IP-ASN` rule, so startup needs no ASN database), plus the official `geosite/anthropic` set (claude.app, claude.dev, ant.dev…). Optional shared telemetry rules (cdn.usefathom.com, sentry.io, intercom, datadog, statsigapi.net) stay commented out by default to avoid affecting other services.
-  - **Copilot** uses 7 hand-written Microsoft Copilot rules. blackmatrix7's `Copilot.list` is not used: it bundles services shared by countless websites (stripe.com, auth0.com, challenges.cloudflare.com, sentry.io, intercom.io …) plus the whole DigitalOcean / Vultr ASNs, which sent other sites' payments and CAPTCHAs out through a different exit IP than the page itself.
-  - **Meta AI** matches only `meta.ai` / `ai.meta.com` — `geosite/meta` would also capture Facebook / Instagram / WhatsApp.
-- **Standalone (2)**: GitHub / LinuxDo
-- **Social (8)**: X / Instagram / Telegram / WhatsApp / Facebook / TikTok / Discord / Reddit
-- **Streaming (4)**: Netflix / YouTube / Spotify / Stream Media (Disney, HBO, Prime Video, Crunchyroll, Popcorn…)
-- **Cloud & System (5)**: Google / Microsoft / Apple / Nvidia / Cloud (Adobe…)
-- **Gaming (1)**: Games (Steam, Epic, EA, Blizzard, UBI, PlayStation, Nintendo…)
-- **Crypto (1)**: Crypto (OKX, Bybit, Binance, Kraken, Bybit EU, Ether.fi, Trading 212, Monese, Myfin, Altery…)
-- **Fallback (5)**: Test / 国外 / 国内 / 其他 / Block
+- **AI (5)**: `ChatGPT` / `Claude` / `Gemini` / `Grok` / `其他AI` (Groq, Meta AI, Copilot, Perplexity)
+- **Standalone (2)**: `GitHub` / `LinuxDo`
+- **Social (8)**: `X` / `Instagram` / `Telegram` / `WhatsApp` / `Facebook` / `TikTok` / `Discord` / `Reddit`
+- **Streaming (4)**: `Netflix` / `YouTube` / `Spotify` / `Stream Media` (Disney, HBO, Prime Video, Anime/Crunchyroll)
+- **Cloud & System (5)**: `Google` / `Microsoft` / `Apple` / `Nvidia` / `Cloud` (Adobe)
+- **Gaming (1)**: `Games` (Steam, Epic, EA, Blizzard, Ubisoft, PlayStation, Nintendo)
+- **Crypto (1)**: `Crypto` (OKX, Bybit, Binance, Kraken, Bybit EU, Ether.fi, Trading 212, Monese, Myfin, Altery)
+- **Fallback & Test (5)**: `Test` / `国外` / `国内` / `其他` / `Block`
 
-### Region / Strategy Groups / 地区与策略组
+### Region / Strategy Groups
 
 - Global: `所有-手动` / `所有-自动`
-- Per region `手动 + 自动 + 故转`: 香港 / 台湾 / 日本 / 新加坡 / 韩国 / 美国 / 英国 / 德国 / 其他
+- Per region (`手动` + `自动` + `故转`): `香港` / `台湾` / `日本` / `新加坡` / `韩国` / `美国` / `英国` / `德国` / `其他`
 
-## Routing Order / 分流顺序
+## Routing Order
 
-Rules match top-down (first match wins). Before the service groups, a **CN-subset** block sends the China-side domains of Microsoft / Apple / Steam / Amazon (`microsoft@cn`, `apple@cn`, `apple-cn`, `steam@cn`, `amazon@cn`) to `国内`, so Windows / Apple updates and Steam's China CDN do not consume proxy traffic.
+Rules match top-down (first match wins):
 
-The fallback funnel:
+1. **Campus portal, OS connectivity checks, private IPs, and `Private / Domain`** → `直连`
+2. **AI, GitHub/LinuxDo, Social** → dedicated groups (shared payment/login/CAPTCHA/CDN domains are intentionally kept out of service groups so they share the page's general exit IP)
+3. **CN-subset block** (`microsoft@cn`, `apple@cn`, `apple-cn`, `steam@cn`, `amazon@cn`) → `国内` (placed after AI/Social and before Streaming/Cloud/Gaming so OS updates and Steam CN CDN stay direct)
+4. **Streaming, Cloud/System, Gaming, Crypto, Overseas Speed/IP Test** → dedicated groups (mainland IP checkers like `ip111.cn` / `myip.ipip.net` / `ip138.com` stay on `国内` for accurate split-routing checks)
+5. **Direct whitelist & functional shared-service allowlist** (`ad.12306.cn`, Intercom, Statsig `featuregates.org`, `Synology / Domain`, `PT / Domain`, `Scholar-CN / Domain`, campus-licensed publishers such as ScienceDirect/Elsevier/Springer/IEEE) → `国内` / `国外` (placed **before** `Block / Domain` to avoid false-positive blocking)
+6. **Ad-block & fallback funnel**:
+   ```
+   RULE-SET,Block / Domain,Block          # geosite/category-ads-all.mrs
+   RULE-SET,Proxy / Domain,国外           # geosite/geolocation-!cn.mrs
+   RULE-SET,China / Domain,国内           # geosite/cn.mrs
+   RULE-SET,China / IP,国内,no-resolve    # geoip/cn.mrs
+   MATCH,其他                             # catch-all
+   ```
 
+## Rule Sources & Mirror Switching
+
+All rule sets are binary `.mrs` files from [MetaCubeX/meta-rules-dat](https://github.com/MetaCubeX/meta-rules-dat), fetched via `gh-proxy.com` by default (backup mirror: `ghproxy.freeapp.tech`).
+
+> **Security note**: third-party GitHub mirrors act as a reverse proxy for rule-set downloads and are not cryptographically signed by Mihomo. If your environment can reach GitHub directly (or via a trusted proxy), you can point `--mirror` to your own mirror or direct upstream.
+
+Switch mirrors across all generated configs:
+
+```bash
+python3 scripts/build_configs.py --mirror backup   # switch to ghproxy.freeapp.tech
+python3 scripts/build_configs.py --mirror primary  # switch back to gh-proxy.com
 ```
-RULE-SET Block  / Domain,Block    # ads / trackers not claimed by a service rule above
-RULE-SET Direct / Domain,国内     # known direct domains (NAS DDNS, PT sites, campus-licensed academic sites) → 国内
-RULE-SET Proxy  / Domain,国外     # well-known accelerated foreign domains → 国外
-RULE-SET China  / Domain,国内     # mainland China domains → 国内
-RULE-SET China  / IP,国内         # mainland IPs → 国内
-MATCH,其他                        # everything else → 其他
+
+Or on a single downloaded YAML file (Linux & macOS compatible, skips comment lines):
+
+```bash
+sed -i.bak '/^[[:space:]]*#/!s|https://gh-proxy\.com|https://ghproxy.freeapp.tech|g' clash-mi-detail.yaml
 ```
 
-`Private / Domain` (localhost, `*.local`, Tailscale `ts.net`, router admin pages) sits at the **very top** with the private IP ranges and always goes `直连`.
+## Development, CI & Releases
 
-Shared payment / login / CAPTCHA services (Stripe, PayPal, Auth0, Cloudflare Turnstile, hCaptcha, Arkose, Intercom) are deliberately **not** claimed by any service group: they take the general route (`国外` / `其他`), i.e. the same exit as the website embedding them. CI enforces this nightly (`scripts/audit_routes.py`).
+Edit [`templates/base.yaml`](templates/base.yaml) (or [`scripts/build_configs.py`](scripts/build_configs.py)) and regenerate all three configs:
 
-- **国外 (Overseas)**: foreign domains explicitly listed for acceleration.
-- **国内 (Domestic)**: mainland China / direct-connect domains & IPs.
-- **其他 (Other)**: the final catch-all for anything not matched above.
-
-## Rule Sources / 规则来源
-
-All providers are fetched via `gh-proxy.com` (China GitHub mirror) from:
-- [metacubex/meta-rules-dat](https://github.com/metacubex/meta-rules-dat) — `.mrs` GeoSite/GeoIP datasets (updated frequently)
-- [blackmatrix7/ios_rule_script](https://github.com/blackmatrix7/ios_rule_script) — `.list` rule sets
-
-## Note / 注意
-
-- This is a **template** — you must fill in your own airport subscription URL before use.
-- `secret` is the API controller secret (currently a placeholder); change it to your own strong password if your instance is reachable externally.
-- Rule-set URLs may occasionally be rate-limited by `gh-proxy.com` (403). Retry or reload to resolve, or switch to the backup mirror with the `sed` command in the `rule-providers` comment.
-- Only `clash-mi-detail.yaml` needs a GEO database (GeoIP mmdb, for `dns.fallback-filter`); it is downloaded through `gh-proxy.com` via `geox-url`, only when missing locally. The OpenClash configs need none. `geo-auto-update` is intentionally off (flash wear on routers; OpenClash has its own updater).
-
-## Development / 开发运维 (CI & Releases)
-
-Every change to the configs is verified automatically so a broken edit is caught at merge time, not on deployment day.
+```bash
+pip install 'pyyaml>=6.0,<7'
+python3 scripts/build_configs.py              # regenerate the 3 root configs
+python3 scripts/build_configs.py --check      # verify configs match template
+python3 scripts/validate.py                   # offline schema, referential & parity checks
+python3 scripts/validate.py --strict my.yaml  # fail if any deployment placeholder remains
+python3 scripts/check_rules.py                # online rule/GEO/health-check URL check
+python3 scripts/audit_routes.py --config clash-mi-detail.yaml openclash.yaml openclash-backnode.yaml
+bash scripts/mihomo_test.sh --bin ./bin/mihomo
+```
 
 ### CI (`.github/workflows/ci.yml`)
 
-Runs on every `push`/`PR` touching the configs or scripts, and on a **nightly schedule** (03:17 UTC) to catch a silently-broken rule mirror:
+Runs on pushes/PRs touching configs, templates, or scripts, plus a nightly schedule (03:17 UTC):
 
-| Check | What it does |
-|-------|--------------|
-| YAML + consistency | `scripts/validate.py` — parse every `*.yaml`, verify required top-level keys, DNS recursion guard (no `dhcp://`/`system`/`apclix0` in live config), portability guard (no hard-coded `IP#interface` binding in live code), rule-provider URL sanity, and **three-config parity**: the OpenClash configs must match `clash-mi-detail.yaml` rule by rule and group by group except for the documented differences (IPv6, DNS fallback, `find-process-mode`, `listeners`) |
-| Mihomo config test | `scripts/mihomo_test.sh` — substitutes the airport-subscription placeholder + a safe secret on a **copy** and runs `mihomo -t` on each config. Runs against the **pinned** kernel (v1.19.34, blocking) and the **latest** release (non-blocking early warning) |
-| Routing expectations | `scripts/audit_routes.py` — downloads the current upstream lists, replays the rules top-down and checks `scripts/route_expectations.txt` (shared payment / CAPTCHA services on the general route, LAN direct, every service in its group). Catches upstream lists that start capturing shared domains |
-| Rule URL availability | `scripts/check_rules.py` — concurrently checks every `rule-provider` and `geox-url` URL + the health probe `gstatic.com/generate_204`, retrying with backoff; a URL that only works on the backup mirror is a warning, not a failure |
+- **Template sync + YAML validation**: `build_configs.py --check` and `validate.py` (syntax, DNS recursion guard, portability, referential integrity, regex validation, per-variant security invariants, and three-config parity).
+- **Mihomo config test**: runs `mihomo -t` on sanitized copies with GEO downloads blocked, proving all three configs start with zero GEO databases. Runs against SHA-256-verified pinned `v1.19.34` (blocking) and `latest` (early warning).
+- **Routing expectations**: downloads upstream `.list` files once (cached across configs) and asserts every entry in `scripts/route_expectations.txt`.
+- **Rule URL availability**: checks every configured `rule-provider`, `geox-url`, and `health-check` URL with retry, HTML-error-page detection, and alternate-mirror fallback.
 
-### Release (`.github/workflows/release.yml`)
+### Releases (`.github/workflows/release.yml`)
 
-Tag-based, versioned releases so a specific config set can be pinned and rolled back to:
+Tag pushes (`v*`) gate on offline validation + `mihomo -t`, then publish `clash-mi-rules-<version>.tar.gz` plus a verifiable `.sha256` file and `MANIFEST.txt`.
 
-```bash
-git tag v0.1.0
-git push origin v0.1.0
-```
+## License
 
-A GitHub Release is created with a `clash-mi-rules-<version>.tar.gz` bundle (the three configs, READMEs, CHANGELOG, scripts) plus a `MANIFEST.txt` with a SHA-256 per file. Before packaging, the tagged revision must pass offline validation (including the OpenClash upload header) and `mihomo -t` on all three configs. Rule-mirror availability is reported separately.
-
-### Run the checks locally
-
-```bash
-pip install pyyaml
-python3 scripts/validate.py          # offline structural checks
-python3 scripts/check_rules.py      # online rule-URL availability
-python3 scripts/audit_routes.py     # online routing simulation vs route_expectations.txt
-bash scripts/mihomo_test.sh --bin ./bin/mihomo   # needs a mihomo binary
-```
-
-## License / 许可
-
-MIT
+[MIT](LICENSE)
 
 ---
 
-**Disclaimer**: This project is for personal / lawful use. Users are responsible for complying with local laws and regulations.
-**免责声明**: 本项目仅供个人合法使用,使用者需自行遵守所在地法律法规。
+**Disclaimer**: This project is for personal and lawful use only. Users are responsible for complying with local laws and regulations.

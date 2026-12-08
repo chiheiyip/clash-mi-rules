@@ -5,6 +5,7 @@ on:
     branches: [ master ]
     paths:
       - '*.yaml'
+      - 'templates/**'
       - 'scripts/**'
       - '.github/workflows/ci.yml'
       - '.github/workflows/release.yml'
@@ -12,28 +13,38 @@ on:
     branches: [ master ]
     paths:
       - '*.yaml'
+      - 'templates/**'
       - 'scripts/**'
       - '.github/workflows/ci.yml'
       - '.github/workflows/release.yml'
   schedule:
-    # nightly rule-source availability check so a silently-broken mirror
-    # (e.g. gh-proxy.com outage) surfaces even without a code change.
+    # nightly rule-source availability + routing audit so a broken mirror or
+    # upstream list regression surfaces without a code change.
     - cron: '17 3 * * *'
   workflow_dispatch:
   workflow_call:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'schedule' && github.run_id || 'ref' }}
+  cancel-in-progress: true
+
 jobs:
   validate:
-    name: YAML + consistency
+    name: Template sync + YAML validation
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.12'
       - name: Install PyYAML
-        run: pip install pyyaml
-      - name: Offline validation (parse + structure + portability)
+        run: pip install 'pyyaml>=6.0,<7'
+      - name: Verify generated configs match templates/base.yaml
+        run: python3 scripts/build_configs.py --check
+      - name: Offline validation (parse + integrity + parity)
         run: python3 scripts/validate.py
 
   mihomo-test:
@@ -48,15 +59,17 @@ jobs:
         channel: [pinned, latest]
     env:
       MIHOMO_PINNED: v1.19.34
+      MIHOMO_PINNED_SHA256: 223fab877e5795ce780ba39902e5f0b1113c1256ae244a7160f1165e017e9ccc
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Fetch mihomo binary
         env:
           GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ matrix.channel }}
         run: |
-          set -eux
+          set -euxo pipefail
           mkdir -p bin
-          if [ "${{ matrix.channel }}" = "pinned" ]; then
+          if [ "$CHANNEL" = "pinned" ]; then
             ASSET_URL="https://github.com/MetaCubeX/mihomo/releases/download/${MIHOMO_PINNED}/mihomo-linux-amd64-${MIHOMO_PINNED}.gz"
           else
             ASSET_URL="$(curl -fsSL \
@@ -68,14 +81,17 @@ jobs:
           fi
           test -n "$ASSET_URL"
           curl -fsSL "$ASSET_URL" -o bin/mihomo.gz
+          if [ "$CHANNEL" = "pinned" ]; then
+            echo "${MIHOMO_PINNED_SHA256}  bin/mihomo.gz" | sha256sum -c -
+          fi
           gunzip -f bin/mihomo.gz
           chmod +x bin/mihomo
           ./bin/mihomo -v
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.12'
       - name: Install PyYAML
-        run: pip install pyyaml
+        run: pip install 'pyyaml>=6.0,<7'
       - name: Kernel config test on sanitized copies
         run: bash scripts/mihomo_test.sh --bin "$PWD/bin/mihomo"
 
@@ -87,35 +103,28 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.12'
       - name: Install PyYAML
-        run: pip install pyyaml
-      - name: Check all rule-provider + health URLs
+        run: pip install 'pyyaml>=6.0,<7'
+      - name: Check all rule-provider, geox-url, and health-check URLs
         run: python3 scripts/check_rules.py
 
   routing-audit:
     # Replays the rules against the CURRENT upstream lists and checks
-    # scripts/route_expectations.txt: shared payment / login / CAPTCHA services
-    # must take the general route, LAN stays direct, services hit their groups.
-    # Upstream content changes nightly, so like rules-check it is not tied to tags.
+    # scripts/route_expectations.txt (downloads are cached across configs).
     if: ${{ !startsWith(github.ref, 'refs/tags/') }}
     name: Routing expectations
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.12'
       - name: Install PyYAML
-        run: pip install pyyaml
-      - name: Simulate routing for every config
-        run: |
-          set -e
-          for cfg in clash-mi-detail.yaml openclash.yaml openclash-backnode.yaml; do
-            echo "=== $cfg"
-            python3 scripts/audit_routes.py --config "$cfg"
-          done
+        run: pip install 'pyyaml>=6.0,<7'
+      - name: Simulate routing for all three configs
+        run: python3 scripts/audit_routes.py --config clash-mi-detail.yaml openclash.yaml openclash-backnode.yaml

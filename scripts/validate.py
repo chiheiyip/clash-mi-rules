@@ -1,21 +1,23 @@
 #!/usr/bin/env python3
-"""clash-mi-rules validation harness.
+"""clash-mi-rules offline validation harness.
 
-Runs the set of deterministic checks that CI also runs:
+Runs the deterministic offline checks that CI also runs:
 
   1. YAML syntax parse of every *.yaml at repo root.
-  2. Structural consistency across the three configs
-     (rule-source URL parity, dns-recursion guard, no-interface-binding guard,
-      secret / placeholder guard).
-  3. Three-config parity: the two OpenClash configs must match
-     clash-mi-detail.yaml rule-by-rule and group-by-group, except for the
-     documented differences (IPv6, DNS fallback, find-process-mode, listeners).
-  4. URLs are validated separately by `check_rules.py` (network) — this file
-     is offline-only and never touches the network.
+  2. Structural & security checks (required keys, DNS recursion guard,
+     portability guard, placeholder/secret warnings, OpenClash upload header).
+  3. Referential integrity: every RULE-SET, fake-ip-filter rule-set, rule
+     target, sub-rule target, listener target, and proxy-group reference must
+     resolve; no unused rule-providers; valid regex syntax in filters.
+  4. Three-config parity: openclash.yaml and openclash-backnode.yaml must
+     match clash-mi-detail.yaml rule-by-rule and group-by-group except for
+     documented per-variant differences.
+
+URL reachability is validated separately by `check_rules.py` (network) — this
+script is offline-only and never touches the network.
 
 Usage:
-    python3 scripts/validate.py [config.yaml ...]
-    (default: all *.yaml at repo root)
+    python3 scripts/validate.py [--strict] [config.yaml ...]
 
 Exit code 0 = all checks pass. Non-zero = at least one check failed.
 """
@@ -28,127 +30,213 @@ import sys
 
 import yaml
 
-REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-
-# Top-level keys each config must contain. The backnode config additionally
-# has a `listeners:` block (VLESS/WS listener) — expected difference.
-REQUIRED_TOP = {
-    "proxy-providers", "proxies", "port", "socks-port", "mixed-port",
-    "redir-port", "tproxy-port", "allow-lan", "mode", "log-level",
-    "external-controller", "secret", "dns", "ipv6", "tun", "profile",
-    "default", "proxy-groups", "rules", "rule-providers",
-}
-
-EXPECTED_CONFIGS = {
-    "clash-mi-detail.yaml",
-    "openclash.yaml",
-    "openclash-backnode.yaml",
-}
-
-# DNS may NOT contain a dynamically-obtained upstream (would create a loop).
-FORBIDDEN_DNS_TOKENS = ("dhcp://", "system", "apclix0")
-
-# Real (non-placeholder) rule-source URL prefixes we expect under rule-providers.
-RULE_URL_PREFIXES = (
-    "https://gh-proxy.com/",
-    "https://ghproxy.",
+from common import (
+    DEPLOYMENT_PLACEHOLDERS,
+    EXPECTED_CONFIGS,
+    MIRROR_PREFIXES,
+    REFERENCE_CONFIG,
+    REPO,
+    ROUTER_CONFIGS,
+    SECRET_PLACEHOLDER,
+    VLESS_UUID_PLACEHOLDER,
 )
 
-# placeholder markers that must be replaced before real deployment
-# (the CHANGE_ME_ secret has its own, more specific warning below)
-PLACEHOLDER_MARKERS = ("机场A订阅地址", "机场B订阅地址", "YOUR_VLESS_UUID_PLACEHOLDER")
+REQUIRED_TOP = {
+    "proxy-providers",
+    "proxies",
+    "mixed-port",
+    "allow-lan",
+    "mode",
+    "log-level",
+    "unified-delay",
+    "tcp-concurrent",
+    "external-controller",
+    "secret",
+    "dns",
+    "ipv6",
+    "tun",
+    "profile",
+    "geox-url",
+    "proxy-groups",
+    "rules",
+    "rule-providers",
+}
 
-UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+BUILTIN_POLICIES = {"DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE"}
 
-# --- three-config parity ----------------------------------------------------
-# The OpenClash configs are hand-maintained copies of clash-mi-detail.yaml.
-# Everything must match the general config except the documented differences
-# below; anything else is drift (an edit applied to one file but not the others).
-REFERENCE_CONFIG = "clash-mi-detail.yaml"
-ROUTER_CONFIGS = ("openclash.yaml", "openclash-backnode.yaml")
-# top-level / dns keys that may legitimately differ between the configs
-PARITY_SKIP_TOP = {"ipv6", "find-process-mode", "listeners"}
-PARITY_SKIP_DNS = {"ipv6", "fallback", "fallback-filter"}
-# IPv6 private-range direct rules exist only where IPv6 is enabled
-IPV6_PRIVATE_RULES = {
+# DNS server lists may NOT contain dynamically-obtained upstreams (would loop).
+FORBIDDEN_DNS_TOKENS = ("dhcp://", "system", "apclix0")
+DNS_SERVER_KEYS = (
+    "default-nameserver",
+    "nameserver",
+    "proxy-server-nameserver",
+    "direct-nameserver",
+    "fallback",
+)
+
+UUID_RE = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+
+# Legitimate per-variant differences between clash-mi-detail.yaml and OpenClash configs
+PARITY_SKIP_TOP = {
+    "ipv6",
+    "port",
+    "socks-port",
+    "redir-port",
+    "tproxy-port",
+    "allow-lan",
+    "lan-allowed-ips",
+    "find-process-mode",
+    "external-controller",
+    "listeners",
+    "sub-rules",
+}
+PARITY_SKIP_DNS = {"ipv6", "listen"}
+IPV6_ONLY_RULES = {
     "IP-CIDR6,::1/128,直连,no-resolve",
     "IP-CIDR6,fc00::/7,直连,no-resolve",
     "IP-CIDR6,fe80::/10,直连,no-resolve",
+    "IP-CIDR6,2607:6bc0::/32,Claude,no-resolve",
 }
 
 errors = []
 warnings = []
 
 
-def err(msg):
+def err(msg: str) -> None:
     errors.append(msg)
 
 
-def warn(msg):
+def warn(msg: str) -> None:
     warnings.append(msg)
 
 
-def load(path):
+def load(path: str):
     try:
         with open(path, "r", encoding="utf-8") as fh:
-            return yaml.safe_load(fh)
+            raw = fh.read()
+    except OSError as e:
+        err(f"{path}: failed to read file: {e}")
+        return None, None
+    try:
+        data = yaml.safe_load(raw)
     except Exception as e:  # noqa: BLE001
         err(f"{path}: YAML parse FAILED: {e}")
-        return None
+        return None, raw
+    return data, raw
 
 
-def check_yaml(path):
-    data = load(path)
+def _dns_server_entries(dns: dict):
+    entries = []
+    for k in DNS_SERVER_KEYS:
+        val = dns.get(k)
+        if isinstance(val, list):
+            entries.extend(str(x) for x in val)
+        elif isinstance(val, str):
+            entries.append(val)
+    policy = dns.get("nameserver-policy")
+    if isinstance(policy, dict):
+        for val in policy.values():
+            if isinstance(val, list):
+                entries.extend(str(x) for x in val)
+            elif isinstance(val, str):
+                entries.append(val)
+    return entries
+
+
+def _check_regex_list(path: str, label: str, expr: str) -> None:
+    for part in expr.split("`"):
+        try:
+            re.compile(part)
+        except re.error as e:
+            err(f"{path}: invalid regex in {label}: {part!r} ({e})")
+
+
+def _validate_rule_list(path: str, label: str, rule_list, valid_targets: set, rp: dict, used_rp: set) -> None:
+    if not isinstance(rule_list, list):
+        err(f"{path}: {label} must be a list")
+        return
+    for idx, rule in enumerate(rule_list, 1):
+        if not isinstance(rule, str):
+            err(f"{path}: {label}[{idx}] is not a string: {rule!r}")
+            continue
+        parts = [p.strip() for p in rule.split(",")]
+        rtype = parts[0]
+        if rtype == "MATCH":
+            if len(parts) < 2:
+                err(f"{path}: {label}[{idx}] malformed MATCH rule: {rule!r}")
+                continue
+            target = parts[1]
+        else:
+            if len(parts) < 3:
+                err(f"{path}: {label}[{idx}] malformed rule: {rule!r}")
+                continue
+            target = parts[2]
+            if rtype == "RULE-SET":
+                provider = parts[1]
+                if provider not in rp:
+                    err(f"{path}: {label}[{idx}] references missing rule-provider {provider!r}: {rule}")
+                else:
+                    used_rp.add(provider)
+        if target not in valid_targets:
+            err(f"{path}: {label}[{idx}] references unknown target {target!r}: {rule}")
+
+
+def check_yaml(path: str, data, raw: str, strict: bool = False) -> None:
     if data is None:
         return
     if not isinstance(data, dict):
         err(f"{path}: top-level is not a mapping")
         return
 
+    report_placeholder = err if strict else warn
+    base = os.path.basename(path)
+
     missing = REQUIRED_TOP - set(data.keys())
     if missing:
         err(f"{path}: missing top-level keys: {sorted(missing)}")
 
-    # --- DNS recursion guard ---
+    # --- OpenClash upload header ---
+    if base in ROUTER_CONFIGS and not raw.startswith("mode: rule\n"):
+        err(f"{path}: start the file with 'mode: rule' for the OpenClash upload preview")
+
+    # --- DNS recursion guard (check only server lists, not fake-ip-filter domains) ---
     dns = data.get("dns") or {}
-    text_blob = yaml.safe_dump(dns)
-    for tok in FORBIDDEN_DNS_TOKENS:
-        if re.search(r"(?<![\w./-])" + re.escape(tok), text_blob):
-            err(f"{path}: DNS contains forbidden dynamic upstream token: {tok!r}")
+    if not isinstance(dns, dict):
+        err(f"{path}: dns must be a mapping")
+        dns = {}
+    for entry in _dns_server_entries(dns):
+        for tok in FORBIDDEN_DNS_TOKENS:
+            if re.search(r"(?<![\w./-])" + re.escape(tok), entry):
+                err(f"{path}: DNS server {entry!r} contains forbidden dynamic upstream token: {tok!r}")
 
     # --- external-controller secret guard ---
     secret = data.get("secret")
-    if not secret or secret in ("", "CHANGE_ME_TO_A_LONG_RANDOM_SECRET"):
-        warn(f"{path}: external-controller secret is still the default/placeholder — "
-             "change it before deploying and never expose 0.0.0.0:9090 to the internet.")
+    if not secret or secret == SECRET_PLACEHOLDER:
+        report_placeholder(
+            f"{path}: external-controller secret is still the default/placeholder — "
+            "change it before deploying."
+        )
 
-    # --- portability: no device-interface binding in *live* (non-comment) code ---
-    # Comment lines (starting with #) are documentation examples (e.g. the
-    # README 'local overlay' note) and must not trip the check.
-    raw = open(path, "r", encoding="utf-8").read()
-    if os.path.basename(path) in {"openclash.yaml", "openclash-backnode.yaml"}:
-        if not raw.startswith("mode: rule\n"):
-            err(f"{path}: start the file with 'mode: rule' for the OpenClash upload preview")
-    live = "\n".join(
-        ln for ln in raw.splitlines() if not ln.lstrip().startswith("#")
-    )
-
-    # --- deployment placeholders (expected in the template, must be replaced on deploy) ---
-    present = [m for m in PLACEHOLDER_MARKERS if m in live]
-    if present:
-        warn(f"{path}: deployment placeholders still present (fill in before use): {present}")
-
-    # --- VLESS listener users ---
-    for lst in data.get("listeners") or []:
-        for user in (lst or {}).get("users") or []:
-            uuid = str((user or {}).get("uuid", ""))
-            if uuid != "YOUR_VLESS_UUID_PLACEHOLDER" and not UUID_RE.match(uuid):
-                warn(f"{path}: listener {lst.get('name')!r} uuid is not a standard UUID: {uuid!r}")
-
+    # --- portability: no hard-coded device interface binding in live (non-comment) lines ---
+    live = "\n".join(ln for ln in raw.splitlines() if not ln.lstrip().startswith("#"))
     for m in re.finditer(r"([\w./-]+)#(apcli\w+|eth\w+|wwan\w+|pppoe\w+|usb\w+)", live):
-        err(f"{path}: hard-coded interface binding found in live config (breaks portability): {m.group(0)}")
+        err(f"{path}: hard-coded interface binding in live config (breaks portability): {m.group(0)}")
 
-    # --- rule-provider sanity ---
+    # --- deployment placeholders ---
+    present = [m for m in DEPLOYMENT_PLACEHOLDERS if m in live]
+    if present:
+        report_placeholder(f"{path}: deployment placeholders still present (fill in before use): {present}")
+
+    # --- proxy-providers regex sanity ---
+    for pname, pcfg in (data.get("proxy-providers") or {}).items():
+        pcfg = pcfg or {}
+        for fk in ("filter", "exclude-filter"):
+            if isinstance(pcfg.get(fk), str):
+                _check_regex_list(path, f"proxy-providers.{pname}.{fk}", pcfg[fk])
+
+    # --- rule-providers sanity ---
     rp = data.get("rule-providers") or {}
     for name, cfg in rp.items():
         cfg = cfg or {}
@@ -158,7 +246,7 @@ def check_yaml(path):
             if not url:
                 err(f"{path}: HTTP rule-provider {name!r} has no url")
                 continue
-            if not url.startswith(RULE_URL_PREFIXES):
+            if not url.startswith(MIRROR_PREFIXES):
                 warn(f"{path}: rule-provider {name!r} url does not match known mirror prefix: {url}")
         elif provider_type == "inline":
             if not cfg.get("payload"):
@@ -166,42 +254,79 @@ def check_yaml(path):
         else:
             err(f"{path}: rule-provider {name!r} has unsupported/missing type: {provider_type!r}")
 
-    # --- every RULE-SET reference must resolve to a provider ---
-    for rule in data.get("rules") or []:
-        if not isinstance(rule, str) or not rule.startswith("RULE-SET,"):
+    # --- geox-url mirror sanity ---
+    for gname, gurl in (data.get("geox-url") or {}).items():
+        if not isinstance(gurl, str) or not gurl.startswith(("https://", "http://")):
+            err(f"{path}: geox-url.{gname} is not a valid URL: {gurl!r}")
+        elif not gurl.startswith(MIRROR_PREFIXES):
+            warn(f"{path}: geox-url.{gname} does not match known mirror prefix: {gurl}")
+
+    # --- proxy-groups + proxies + referential integrity ---
+    proxy_names = {
+        p["name"] for p in (data.get("proxies") or []) if isinstance(p, dict) and "name" in p
+    }
+    group_names = []
+    for g in data.get("proxy-groups") or []:
+        if isinstance(g, dict) and "name" in g:
+            group_names.append(g["name"])
+    if len(group_names) != len(set(group_names)):
+        err(f"{path}: duplicate proxy-group name(s) detected")
+
+    valid_targets = proxy_names | set(group_names) | BUILTIN_POLICIES
+
+    for g in data.get("proxy-groups") or []:
+        if not isinstance(g, dict):
             continue
-        provider = rule.split(",", 2)[1]
-        if provider not in rp:
-            err(f"{path}: rule references missing rule-provider {provider!r}: {rule}")
+        gname = g.get("name", "<unnamed>")
+        for ref in g.get("proxies") or []:
+            if ref not in valid_targets:
+                err(f"{path}: proxy-group {gname!r} references unknown proxy/group {ref!r}")
+        for fk in ("filter", "exclude-filter"):
+            if isinstance(g.get(fk), str):
+                _check_regex_list(path, f"proxy-groups[{gname}].{fk}", g[fk])
+
+    used_rp = set()
+
+    # --- fake-ip-filter rule-set references ---
+    for entry in dns.get("fake-ip-filter") or []:
+        if isinstance(entry, str) and entry.startswith("rule-set:"):
+            for provider in entry[len("rule-set:"):].split(","):
+                provider = provider.strip()
+                if provider not in rp:
+                    err(f"{path}: dns.fake-ip-filter references missing rule-provider {provider!r}")
+                else:
+                    used_rp.add(provider)
+
+    # --- rules & sub-rules referential integrity ---
+    _validate_rule_list(path, "rules", data.get("rules") or [], valid_targets, rp, used_rp)
+    sub_rules = data.get("sub-rules") or {}
+    if not isinstance(sub_rules, dict):
+        err(f"{path}: sub-rules must be a mapping")
+        sub_rules = {}
+    for sname, srules in sub_rules.items():
+        _validate_rule_list(path, f"sub-rules.{sname}", srules, valid_targets, rp, used_rp)
+
+    unused_rp = sorted(set(rp.keys()) - used_rp)
+    if unused_rp:
+        err(f"{path}: unused rule-provider(s): {unused_rp}")
+
+    # --- listeners validation ---
+    for lst in data.get("listeners") or []:
+        if not isinstance(lst, dict):
+            continue
+        lname = lst.get("name", "<unnamed>")
+        if lst.get("rule") and lst["rule"] not in sub_rules:
+            err(f"{path}: listener {lname!r} references missing sub-rule {lst['rule']!r}")
+        if lst.get("proxy") and lst["proxy"] not in valid_targets:
+            err(f"{path}: listener {lname!r} references unknown proxy {lst['proxy']!r}")
+        for user in lst.get("users") or []:
+            uuid = str((user or {}).get("uuid", ""))
+            if uuid != VLESS_UUID_PLACEHOLDER and not UUID_RE.match(uuid):
+                err(f"{path}: listener {lname!r} uuid is not a standard UUID: {uuid!r}")
 
 
-def check_consistency(paths, loaded):
-    """Cross-config checks: rule-source parity should be close.
-
-    We don't require byte-identical rule sets (detail vs openclash differ by
-    ipv6 + tls fallback), but every rule-provider URL referenced in *any*
-    config must resolve to a prefix we recognize, and the three configs must
-    not drift on the DNS recursion / placeholder rules.
-    """
-    if len(paths) < 2:
-        return
-    # Every config must reference exactly the same external rule-source pool.
-    url_sets = {}
-    for p, data in loaded.items():
-        url_sets[p] = {
-            (cfg or {}).get("url")
-            for cfg in (data.get("rule-providers") or {}).values()
-            if (cfg or {}).get("type") == "http" and (cfg or {}).get("url")
-        }
-    if url_sets:
-        reference_path, reference_urls = next(iter(url_sets.items()))
-        for p, urls in url_sets.items():
-            if urls != reference_urls:
-                err(f"{p}: external rule-source pool differs from {reference_path}")
-
-
-def _normalize(data):
-    """Drop the documented per-config differences so the rest can be compared."""
+def _normalize(data: dict) -> dict:
+    """Drop documented per-variant differences so the remaining config can be compared."""
     d = copy.deepcopy(data)
     for k in PARITY_SKIP_TOP:
         d.pop(k, None)
@@ -209,41 +334,52 @@ def _normalize(data):
     if isinstance(dns, dict):
         for k in PARITY_SKIP_DNS:
             dns.pop(k, None)
-    d["rules"] = [r for r in d.get("rules") or [] if r not in IPV6_PRIVATE_RULES]
+    d["rules"] = [r for r in d.get("rules") or [] if r not in IPV6_ONLY_RULES]
     return d
 
 
-def _first_rule_diff(a, b):
+def _first_rule_diff(a: list, b: list) -> str:
     for i, (x, y) in enumerate(zip(a, b)):
         if x != y:
             return f"rule #{i + 1}: {x!r} != {y!r}"
     return f"rule count {len(a)} != {len(b)}"
 
 
-def check_parity(loaded):
-    """Rule-by-rule / group-by-group parity of the router configs vs the general one."""
+def check_parity(loaded: dict) -> None:
+    """Verify per-variant invariants and full rule/group parity across all three configs."""
     by_name = {os.path.basename(p): (p, d) for p, d in loaded.items()}
     if REFERENCE_CONFIG not in by_name:
         return
-    _, ref = by_name[REFERENCE_CONFIG]
+    ref_path, ref = by_name[REFERENCE_CONFIG]
+
+    # Reference (general client) invariants
+    if ref.get("ipv6") is not True or (ref.get("dns") or {}).get("ipv6") is not True:
+        err(f"{ref_path}: general config must set top-level ipv6 and dns.ipv6 to true")
+    if ref.get("allow-lan") is not False:
+        err(f"{ref_path}: general config must default allow-lan to false")
+    if ref.get("external-controller") != "127.0.0.1:9090":
+        err(f"{ref_path}: general config must bind external-controller to 127.0.0.1:9090")
+    if (ref.get("dns") or {}).get("listen") != "127.0.0.1:7874":
+        err(f"{ref_path}: general config must bind dns.listen to 127.0.0.1:7874")
+    if "listeners" in ref or "sub-rules" in ref:
+        err(f"{ref_path}: listeners/sub-rules belong only in openclash-backnode.yaml")
+
     ref_n = _normalize(ref)
     for name in ROUTER_CONFIGS:
         if name not in by_name:
             continue
         path, data = by_name[name]
 
-        # the documented differences must actually hold
         if data.get("ipv6") is not False or (data.get("dns") or {}).get("ipv6") is not False:
             err(f"{path}: router configs must set top-level ipv6 and dns.ipv6 to false")
-        fpm = data.get("find-process-mode")
-        if fpm != "off":
-            # YAML 1.1 parsers (incl. OpenClash's Ruby tooling) read a bare `off` as false
-            err(f"{path}: find-process-mode must be the quoted string \"off\" (got {fpm!r})")
-        has_listeners = "listeners" in data
-        if has_listeners != (name == "openclash-backnode.yaml"):
-            err(f"{path}: listeners block belongs only in openclash-backnode.yaml")
+        if data.get("find-process-mode") != "off":
+            err(f"{path}: find-process-mode must be the quoted string \"off\" (got {data.get('find-process-mode')!r})")
+        if not data.get("lan-allowed-ips"):
+            err(f"{path}: router configs must define lan-allowed-ips when allow-lan is true")
+        is_backnode = name == "openclash-backnode.yaml"
+        if ("listeners" in data) != is_backnode or ("sub-rules" in data) != is_backnode:
+            err(f"{path}: listeners and sub-rules belong only in openclash-backnode.yaml")
 
-        # everything else must match the general config
         cur_n = _normalize(data)
         for key in sorted(set(ref_n) | set(cur_n)):
             a, b = ref_n.get(key), cur_n.get(key)
@@ -256,26 +392,29 @@ def check_parity(loaded):
             err(f"{path}: drift from {REFERENCE_CONFIG} in {key!r} ({detail})")
 
 
-def main():
-    ap = argparse.ArgumentParser()
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--strict", action="store_true", help="Treat remaining deployment placeholders as errors")
     ap.add_argument("configs", nargs="*")
     args = ap.parse_args()
+
     paths = args.configs or sorted(glob.glob(os.path.join(REPO, "*.yaml")))
     if not paths:
         err("no *.yaml found at repo root")
+
     loaded = {}
     for p in paths:
-        check_yaml(p)
-        data = load(p)
-        if data:
+        data, raw = load(p)
+        if data is not None:
+            check_yaml(p, data, raw, strict=args.strict)
             loaded[p] = data
 
     if not args.configs:
         actual = {os.path.basename(p) for p in paths}
-        missing = EXPECTED_CONFIGS - actual
+        missing = set(EXPECTED_CONFIGS) - actual
         if missing:
             err(f"repository is missing expected config(s): {sorted(missing)}")
-    check_consistency(paths, loaded)
+
     check_parity(loaded)
 
     for w in warnings:
@@ -283,8 +422,7 @@ def main():
     for e in errors:
         print(f"[error] {e}")
 
-    print(f"\n{len(paths)} config(s) checked. "
-          f"{len(errors)} error(s), {len(warnings)} warning(s).")
+    print(f"\n{len(paths)} config(s) checked. {len(errors)} error(s), {len(warnings)} warning(s).")
     return 1 if errors else 0
 
 

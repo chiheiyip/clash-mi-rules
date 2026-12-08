@@ -1,85 +1,83 @@
 # Changelog / 更新日志
 
 All three configs (`clash-mi-detail.yaml`, `openclash.yaml`, `openclash-backnode.yaml`)
-are changed together; CI enforces that they stay in sync.
+are generated from `templates/base.yaml` via `scripts/build_configs.py`; CI enforces
+that they stay in sync.
 
-三份配置始终同步修改,CI 会校验三者一致。
+三份配置由 `templates/base.yaml` 经 `scripts/build_configs.py` 统一生成，CI 会强制校验同步。
 
 ## Unreleased
 
-### Routing fixes / 分流修正
-- **Meta AI** now matches only `meta.ai` / `ai.meta.com`. The previous `geosite/meta`
-  set also contains facebook.com / instagram.com / whatsapp.com and sat before the
-  social rules, so the Instagram / Facebook / WhatsApp groups never matched.
-  Meta AI 只匹配 `meta.ai` / `ai.meta.com`;原 `geosite/meta` 含 Facebook / Instagram / WhatsApp,导致这三个组从未生效。
-- **Claude** rule set: blackmatrix7 `Claude.list` → official `geosite/anthropic`
-  (adds claude.app / claude.dev / ant.dev …; no longer includes the shared
-  `cdn.usefathom.com` that the config deliberately leaves commented out).
-- **Gemini** rule set: `Gemini.list` (13 rules incl. broad keywords like `colab`) →
-  `geosite/google-gemini` (49 exact domains: NotebookLM, AI Studio, Jules, Antigravity …).
-- New **CN-subset** block → `国内`: `microsoft@cn`, `apple@cn`, `apple-cn`, `steam@cn`,
-  `amazon@cn`. Windows / Apple updates, Steam China CDN and Amazon China go direct.
-  新增国内子集,微软 / 苹果更新、Steam 国内 CDN、亚马逊中国直连,不消耗代理流量。
-- **Stream Media**: `geosite/amazon` (contains `+.amazonaws.com` / `+.cloudfront.net`)
-  → `geosite/primevideo`.
-- **Copilot**: blackmatrix7 `Copilot.list` → 7 hand-written Microsoft Copilot rules.
-  The list bundled stripe.com, auth0.com, challenges.cloudflare.com, sentry.io,
-  intercom.io … and the whole DigitalOcean / Vultr ASNs, so other websites'
-  payments and CAPTCHAs left through the 其他AI exit instead of the page's own.
-  Copilot 改为手写规则:原列表让其他网站的付款、验证码走 其他AI 节点,出口 IP 与网页不一致。
-- Shared payment / login / CAPTCHA services now take the general route (国外 / 其他).
-  Intercom (support chat) and Statsig `featuregates.org` are explicitly allowed
-  before the ad list, which would otherwise block them (they only loaded before
-  because Copilot.list happened to claim them).
-- `Private / Domain` moved to the top and routed `直连` (Tailscale `ts.net`,
-  `router.asus.com`, `*.local` were going through the proxy).
-- `Direct / Domain` now precedes `Proxy / Domain`: Synology DDNS (`myds.me` …),
-  PT sites and campus-licensed academic sites (ScienceDirect, Elsevier, CNKI)
-  go direct instead of being claimed by Global.list.
-- Claude: `IP-ASN,399358` removed; no config needs the ASN database any more,
-  and the OpenClash configs need no GEO database at all.
+### Security / 安全加固
+- **`clash-mi-detail.yaml` (mobile/desktop)**: default `allow-lan: false`, bind
+  `external-controller` (`127.0.0.1:9090`) and `dns.listen` (`127.0.0.1:7874`) to
+  loopback only, and expose only `mixed-port: 7893` to avoid open proxy / API
+  exposure on shared Wi-Fi.
+- **`openclash.yaml` & `openclash-backnode.yaml`**: add `lan-allowed-ips`
+  restricted to loopback + RFC1918 + CGNAT ranges.
+- **`openclash-backnode.yaml`**: replace direct `proxy: 直连` on the VLESS
+  listener with `rule: backnode-egress` (`sub-rules.backnode-egress`) that blocks
+  `localhost`, `127.0.0.0/8`, `169.254.0.0/16`, `192.168.0.0/16`, and IPv6
+  loopback/ULA/link-local before forwarding the rest direct; redact personal
+  tunnel hostname to `tunnel.example.com`; warn that Mihomo maps arbitrary strings
+  via UUIDv5 so `YOUR_VLESS_UUID_PLACEHOLDER` must always be replaced.
+- **CI / Release**: add `permissions: contents: read` and `concurrency` to
+  `ci.yml`, pin GitHub Actions to commit SHAs, verify SHA-256 of pinned Mihomo
+  binary (`v1.19.34`), pass release version via `env:` instead of shell
+  interpolation, and fix `sha256sum` relative paths in `MANIFEST.txt` and
+  `.tar.gz.sha256` so `sha256sum -c` works out of the box.
 
-### Performance / 性能
-- Text `.list` → binary `.mrs` for Nvidia, Adobe, Epic, EA, UBI, PlayStation.
-  Blizzard, Nintendo, WhatsApp and Speedtest stay as text (geosite misses
-  battlenet.com / nintendowifi.net / WhatsApp IP ranges, or adds CN speed-test sites).
-- Subscriptions: `exclude-filter` drops "剩余流量 / 到期 / 官网" info pseudo-nodes.
-- Fallback groups `lazy: true` (Mihomo default); `max-failed-times: 3` on all
-  url-test / fallback groups (forced re-test after 3 failed dials instead of 5).
-- `unified-delay: true`, `tcp-concurrent: true`.
-- OpenClash configs: `find-process-mode: "off"` (quoted: a bare `off` is boolean
-  false under YAML 1.1).
-- The ad-block list (`Advertising.list`) is intentionally unchanged.
+### Routing & Performance / 分流修复与性能
+- **100% binary `.mrs` migration**: replace all 9 archived
+  `blackmatrix7/ios_rule_script` text `.list` providers with daily-maintained
+  binary `.mrs` sets from `MetaCubeX/meta-rules-dat` (`whatsapp`, `blizzard`,
+  `nintendo`, `speedtest`, `synology`, `category-pt`, `category-scholar-cn`,
+  `category-ads-all`, `geolocation-!cn`), cutting ~326k classical text rules
+  (~10.6 MB) down to compact binary `.mrs` for router RAM/CPU efficiency.
+- **Eliminate cross-group hijacks**: drop `Apple-Custome` (`Apple.list` hijacked
+  `akadns.net` Akamai CDN plus macOS `netbiosd`/`trustd`), drop `AdobeActivation`
+  (activation blocker misrouted to `Cloud` with shared CDN domains), and migrate
+  `WhatsApp` off `Whatsapp.list` (which hijacked `graph.facebook.com` and 1.3M
+  AWS IPs).
+- **Direct whitelist before `Block / Domain`**: move `ad.12306.cn`, Synology
+  DDNS, PT, CN scholar, and campus-licensed academic publishers ahead of ad
+  blocking so anti-false-positive whitelists are never shadowed.
+- **Region regexes**: make all 8 region filters case-insensitive (`(?i)`) with
+  ASCII letter boundaries `(?<![a-z])...(?![a-z])`, remove ambiguous triggers
+  (`坡`, `英`, `🇨🇳`), and switch `所有-*` / `其他-*` to native Mihomo
+  `exclude-filter`.
+- **Health checks**: standardize `https://www.gstatic.com/generate_204` and
+  `interval: 300` across `proxy-providers`, `url-test`, and `fallback` groups.
+- **DNS & `fake-ip-filter`**: drop direct DoT `fallback` from
+  `clash-mi-detail.yaml` (all three configs now start with zero GEO databases
+  and avoid mainland/campus port-853 timeouts); add `rule-set:Private / Domain`
+  and `captive.apple.com` to `fake-ip-filter` and top-priority `直连`.
+- **Test / IP-check**: remove mainland IP checkers (`myip.ipip.net`, `ip138.com`,
+  `ip111.cn`, `ip.3322.net`) from `Test` so domestic vs overseas split-routing
+  diagnostics remain accurate; add `speed.cloudflare.com`.
+- **Deduplicate Claude rules**: remove 7 hand-written domains already present in
+  `geosite/anthropic.mrs`, drop the contradictory commented-out telemetry block,
+  and omit `IP-CIDR6` from IPv6-disabled OpenClash configs.
 
-### Startup reliability / 启动可靠性
-- `geox-url` → gh-proxy mirror for GeoIP / GeoSite / MMDB / ASN (default is github.com,
-  which can fail on a first start in mainland China). `geo-auto-update` left off.
-- `fake-ip-filter`: `geosite:cn` → `rule-set:China / Domain`; GeoSite.dat is no longer needed.
-- TUN block: comments only (Clash Mi / OpenClash manage it).
-
-### Docs / 文档
-- School-specific labels replaced with generic "校园网认证 / campus-network portal"
-  wording; the portal domain and IP rules are unchanged.
-
-### CI
-- `actions/checkout@v7`, `setup-python@v7`, `action-gh-release@v3` (Node 24).
-- Mihomo test: pinned v1.19.34 (blocking) + latest (non-blocking).
-- `validate.py`: three-config parity check, `find-process-mode` type check,
-  placeholder / UUID warnings.
-- New `audit_routes.py` + `route_expectations.txt`: replays the rules against the
-  current upstream lists in CI and fails if a shared payment / CAPTCHA domain,
-  a LAN domain or a service domain lands in the wrong group.
-- `mihomo_test.sh`: each config runs in an empty home with GEO downloads pointed
-  at an unreachable address, proving the OpenClash configs start without any
-  GEO database.
-- `check_rules.py`: retry with backoff, backup-mirror fallback (warning only),
-  ranged GET, also checks `geox-url`.
-- `mihomo_test.sh`: no GeoSite.dat pre-download; placeholder subscription URLs.
-
-### Not changed (deliberately) / 刻意未改
-- `clash-mi-detail.yaml` LAN exposure (`allow-lan`, `0.0.0.0:9090`) — kept as is for now.
-- Sniffer — deferred until it can be tested on the router.
+### Architecture, Tooling & Docs / 架构与工具改进
+- **Single-source template**: introduce `templates/base.yaml`,
+  `scripts/build_configs.py` (`--check`, `--mirror`), and `scripts/common.py`.
+- **`validate.py`**: single-pass YAML parse, full referential integrity checks
+  (`fake-ip-filter` rule-sets, rule/sub-rule/listener/group targets, unused
+  providers, regex compilation), `--strict` mode, and removal of redundant
+  `check_consistency()`.
+- **`audit_routes.py`**: exact Mihomo domain semantics (`.domain` vs `+.domain`
+  vs `*.domain`, case-insensitive), multi-config download cache, and expanded
+  `scripts/route_expectations.txt`.
+- **`check_rules.py`**: dynamically collect health-check URLs from YAML, fail on
+  YAML parse errors, detect HTTP 200 HTML error pages, and support bidirectional
+  mirror fallback.
+- **`mihomo_test.sh`**: lazy-download `geoip.metadb` only when needed, sanitize
+  `YOUR_VLESS_UUID_PLACEHOLDER`, and block all mirror prefixes in `geox-url`.
+- **Docs & License**: add `LICENSE` (MIT), align `README.md` / `README_zh.md`
+  with actual routing order and placeholders, fix self-corrupting mirror-switch
+  `sed` comments, and fix `Nintend` / `Apple-Custome` / `Popcorn` inaccuracies.
 
 ## v0.1.0
 
-Baseline: the configuration as of commit `fdb50fe`, before the optimization pass above.
+Baseline release as of commit `fdb50fe`.
