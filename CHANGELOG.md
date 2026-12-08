@@ -6,7 +6,7 @@ that they stay in sync.
 
 三份配置由 `templates/base.yaml` 经 `scripts/build_configs.py` 统一生成，CI 会强制校验同步。
 
-## Unreleased
+## v0.2.0 (2026-12-08)
 
 ### Security / 安全加固
 - **`clash-mi-detail.yaml` (mobile/desktop)**: default `allow-lan: false`, bind
