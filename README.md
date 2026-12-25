@@ -62,7 +62,8 @@ These probe rules are safe to keep on ordinary networks as well.
    - **Mandatory**: replace `"YOUR_VLESS_UUID_PLACEHOLDER"` with a newly generated random UUIDv4. Do **not** deploy with the placeholder — Mihomo maps arbitrary non-UUID strings into deterministic UUIDv5 IDs rather than rejecting them.
    - Point your Cloudflare Tunnel public hostname (e.g. `tunnel.example.com`) → HTTP → `127.0.0.1:10443` (leave path empty).
    - Client node settings: VLESS, host `tunnel.example.com:443`, transport WebSocket, path `/`, TLS on, SNI/Host `tunnel.example.com`, Flow empty, Reality off.
-   - Inbound VLESS traffic is filtered by `sub-rules.backnode-egress`, which rejects `localhost`, `Private / Domain`, `0.0.0.0/8`, `127.0.0.0/8`, `169.254.0.0/16`, `192.168.0.0/16`, `::/128`, `::1/128`, `::ffff:0:0/96`, `fc00::/7`, and `fe80::/10` before routing the rest `直连` (`10.0.0.0/8`, `172.16.0.0/12`, and `100.64.0.0/10` remain allowed by default for campus intranet services; uncomment the three optional lines in `sub-rules.backnode-egress` if your exit node does not need campus private subnets).
+   - Inbound VLESS traffic is filtered by `sub-rules.backnode-egress`, which rejects `localhost`, `Private / Domain`, `0.0.0.0/8`, `127.0.0.0/8`, `169.254.0.0/16`, `192.168.0.0/16`, `::/128`, `::1/128`, `::ffff:0:0/96`, `fc00::/7`, and `fe80::/10` before routing the rest `直连`.
+   - **Router management & LAN isolation note**: `10.0.0.0/8`, `172.16.0.0/12`, and `100.64.0.0/10` remain allowed by default for campus intranet services. If your router's own LAN subnet is outside `192.168.0.0/16`, or its campus WAN IP lies in `10.x` / `172.16.x`, add explicit reject rules for your router's LAN subnet and WAN IP (`/32`) in `backnode-egress` and bind `external-controller` to your router's LAN IP (rather than `0.0.0.0:9090`). When campus service subnets are known, prefer allowlisting those exact subnets first and rejecting the remaining `10.0.0.0/8`, `172.16.0.0/12`, and `100.64.0.0/10`.
 
 ## Group Layout
 
@@ -83,9 +84,9 @@ These probe rules are safe to keep on ordinary networks as well.
 - Per region (`手动` + `自动` + `故转`): `香港` / `台湾` / `日本` / `新加坡` / `韩国` / `美国` / `英国` / `德国` / `其他`
 - **AI fixed-egress & empty-group fail-closed protection**:
   - `ChatGPT`, `Claude`, `Gemini`, `Grok`, and `其他AI` use `&ai-default`, defaulting to `美国-手动` with `所有-自动`, Hong Kong groups, and `直连` excluded to avoid cold-start or subscription-rename fallback into unsupported regions.
-  - Every dynamic filter group (`*-手动`, `*-自动`, `所有-手动`, `所有-自动`) sets `empty-fallback: REJECT` so missing regions or failed subscription fetches fail closed instead of silently falling back to `COMPATIBLE` (`DIRECT`). **Kernel requirement**: `empty-fallback` takes effect on **Mihomo ≥ v1.19.30**; older kernels silently ignore it.
+  - Every dynamic filter group (`*-手动`, `*-自动`, `所有-手动`, `所有-自动`) sets `empty-fallback: REJECT` so missing regions or failed subscription fetches fail closed instead of silently falling back to `COMPATIBLE` (`DIRECT`). **Kernel versions**: `empty-fallback` requires **Mihomo ≥ v1.19.27** (`≥ v1.19.28` adds validation against proxy-group targets; older kernels silently ignore it). The CI-verified recommended version for this repository is **Mihomo ≥ v1.19.34**.
   - When pinning `Claude` to a supported region (e.g. US/JP), also keep `国外`, `其他`, and `Google` on non-HK (or same-region) nodes so sign-in Turnstile/hCaptcha/Stripe/Google OAuth traffic does not split across regions.
-  - For Claude Code CLI without TUN, configure `HTTP_PROXY`/`HTTPS_PROXY=http://127.0.0.1:7893` (SOCKS is unsupported). On Android, the Claude app's Sift SDK enumerates raw NIC IPv6 addresses regardless of VPN routing (`openclash.yaml` disables IPv6 on the router; on cellular, switch to an IPv4-only APN if needed).
+  - For Claude Code CLI without TUN, configure `HTTP_PROXY`/`HTTPS_PROXY=http://127.0.0.1:7893` (SOCKS is unsupported). On dual-stack mobile networks, native apps can still enumerate local NIC IPv6 addresses outside proxy routing control (`openclash.yaml` disables IPv6 on the router by default).
 
 ## Routing Order
 

@@ -342,7 +342,7 @@ def check_yaml(path: str, data, raw: str, strict: bool = False) -> None:
     for sname, srules in sub_rules.items():
         _validate_rule_list(path, f"sub-rules.{sname}", srules, valid_targets, rp, used_rp)
     if "backnode-egress" in sub_rules:
-        egress = set(sub_rules["backnode-egress"] or [])
+        egress_list = [r.strip() for r in (sub_rules["backnode-egress"] or []) if isinstance(r, str)]
         required_egress = {
             "DOMAIN,localhost,拒绝",
             "RULE-SET,Private / Domain,拒绝",
@@ -356,16 +356,43 @@ def check_yaml(path: str, data, raw: str, strict: bool = False) -> None:
             "IP-CIDR6,fc00::/7,拒绝",
             "IP-CIDR6,fe80::/10,拒绝",
         }
-        missing_egress = sorted(required_egress - egress)
+        match_indices = [i for i, r in enumerate(egress_list) if r.startswith("MATCH,")]
+        if match_indices != [len(egress_list) - 1] or not egress_list or egress_list[-1] != "MATCH,直连":
+            err(
+                f"{path}: sub-rules.backnode-egress must end with a single 'MATCH,直连' "
+                f"(MATCH indices={match_indices}, last={egress_list[-1:]!r})"
+            )
+        first_allow_idx = None
+        for i, r in enumerate(egress_list):
+            parts = [p.strip() for p in r.split(",")]
+            target = parts[1] if parts[0] == "MATCH" and len(parts) >= 2 else (parts[2] if len(parts) >= 3 else "")
+            if target not in ("拒绝", "REJECT", "REJECT-DROP"):
+                first_allow_idx = i
+                break
+        pos_map = {}
+        for i, r in enumerate(egress_list):
+            pos_map.setdefault(r, i)
+        missing_egress = sorted(r for r in required_egress if r not in pos_map)
         if missing_egress:
             err(f"{path}: sub-rules.backnode-egress missing required isolation rule(s): {missing_egress}")
+        if first_allow_idx is not None:
+            shadowed = sorted(r for r in required_egress if r in pos_map and pos_map[r] >= first_allow_idx)
+            if shadowed:
+                err(
+                    f"{path}: sub-rules.backnode-egress has required reject rule(s) placed at/after "
+                    f"non-reject rule #{first_allow_idx + 1} ({egress_list[first_allow_idx]!r}): {shadowed}"
+                )
 
     unused_rp = sorted(set(rp.keys()) - used_rp)
     if unused_rp:
         err(f"{path}: unused rule-provider(s): {unused_rp}")
 
     # --- listeners validation ---
-    for lst in data.get("listeners") or []:
+    listeners = data.get("listeners") or []
+    is_backnode_cfg = base == "openclash-backnode.yaml" or "backnode-egress" in sub_rules
+    if is_backnode_cfg and not listeners:
+        err(f"{path}: backnode config must define at least one listener bound to backnode-egress")
+    for lst in listeners:
         if not isinstance(lst, dict):
             continue
         lname = lst.get("name", "<unnamed>")
@@ -373,6 +400,11 @@ def check_yaml(path: str, data, raw: str, strict: bool = False) -> None:
             err(f"{path}: listener {lname!r} references missing sub-rule {lst['rule']!r}")
         if lst.get("proxy") and lst["proxy"] not in valid_targets:
             err(f"{path}: listener {lname!r} references unknown proxy {lst['proxy']!r}")
+        if is_backnode_cfg:
+            if lst.get("rule") != "backnode-egress":
+                err(f"{path}: backnode listener {lname!r} must bind rule: backnode-egress (got {lst.get('rule')!r})")
+            if lst.get("proxy"):
+                err(f"{path}: backnode listener {lname!r} must not set proxy: (would bypass backnode-egress)")
         for user in lst.get("users") or []:
             uuid = str((user or {}).get("uuid", ""))
             if uuid != VLESS_UUID_PLACEHOLDER and not UUID_RE.match(uuid):

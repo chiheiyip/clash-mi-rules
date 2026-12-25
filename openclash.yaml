@@ -69,6 +69,7 @@ lan-allowed-ips:
 log-level: info
 # 路由器侧看不到局域网终端进程，关闭进程匹配节省 CPU (YAML 1.1 须加引号)
 find-process-mode: "off"
+# 部署后如仅在局域网管理，建议改为路由器 LAN IP (如 192.168.1.1:9090) 避免监听在校园网 WAN 口
 external-controller: 0.0.0.0:9090
 # 必须替换为高强度随机密码，切勿将 9090 暴露到公网
 secret: "CHANGE_ME_TO_A_LONG_RANDOM_SECRET"
@@ -199,7 +200,8 @@ group-anchor:
   url-test: &url-test
     type: url-test
     include-all: true
-    # 空策略组保护 (Mihomo >= v1.19.30): 无匹配节点或订阅失败时拒绝连接，避免静默回退 COMPATIBLE (DIRECT)
+    # 空策略组保护 (最低支持 Mihomo >= v1.19.27，建议 >= v1.19.28，本项目 CI 验证版本 v1.19.34+):
+    # 无匹配节点或订阅失败时拒绝连接，避免静默回退 COMPATIBLE (DIRECT)
     empty-fallback: REJECT
     url: https://www.gstatic.com/generate_204
     interval: 300

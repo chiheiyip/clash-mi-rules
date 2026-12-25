@@ -174,7 +174,8 @@ group-anchor:
   url-test: &url-test
     type: url-test
     include-all: true
-    # 空策略组保护 (Mihomo >= v1.19.30): 无匹配节点或订阅失败时拒绝连接，避免静默回退 COMPATIBLE (DIRECT)
+    # 空策略组保护 (最低支持 Mihomo >= v1.19.27，建议 >= v1.19.28，本项目 CI 验证版本 v1.19.34+):
+    # 无匹配节点或订阅失败时拒绝连接，避免静默回退 COMPATIBLE (DIRECT)
     empty-fallback: REJECT
     url: https://www.gstatic.com/generate_204
     interval: 300
