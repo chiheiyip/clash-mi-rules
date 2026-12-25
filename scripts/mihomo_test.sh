@@ -124,10 +124,157 @@ if [[ $ran -eq 0 ]]; then
   echo "no config files tested"
   exit 2
 fi
+
+# Runtime probe: verify empty-fallback: REJECT actually activates in Mihomo
+# (mihomo -t alone passes even on older kernels that silently ignore empty-fallback).
+PROBE_SRC="$REPO/clash-mi-detail.yaml"
+if [[ $fail -eq 0 && -f "$PROBE_SRC" ]]; then
+  echo
+  echo "=== runtime probe : empty-fallback: REJECT (empty & no-US subscriptions) ==="
+  if python3 - "$BIN" "$PROBE_SRC" "$TMP" <<'PY'
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+import yaml
+
+mihomo_bin, src_path, tmp_dir = sys.argv[1], sys.argv[2], sys.argv[3]
+
+with open(src_path, encoding="utf-8") as fh:
+    base_cfg = yaml.safe_load(fh)
+
+def free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+def run_probe(name: str, provider_proxies: list, expected_reject: list, expected_non_reject: dict) -> None:
+    cfg = yaml.safe_load(yaml.safe_dump(base_cfg, sort_keys=False))
+    ctrl_port = free_port()
+    mix_port = free_port()
+    work = os.path.join(tmp_dir, f"probe-{name}")
+    os.makedirs(work, exist_ok=True)
+
+    sub_file = os.path.join(work, "sub.yaml")
+    with open(sub_file, "w", encoding="utf-8") as fh:
+        yaml.safe_dump({"proxies": provider_proxies}, fh, allow_unicode=True)
+
+    cfg["mixed-port"] = mix_port
+    cfg["external-controller"] = f"127.0.0.1:{ctrl_port}"
+    cfg["secret"] = "probe-secret"
+    cfg["dns"] = {"enable": False}
+    cfg["tun"] = {"enable": False}
+    cfg["profile"] = {"store-selected": False, "store-fake-ip": False}
+    cfg["proxy-providers"] = {
+        "probe-sub": {"type": "file", "path": sub_file},
+    }
+    # Replace remote rule-providers with tiny inline sets so the probe never touches the network.
+    for rp_name, rp_cfg in (cfg.get("rule-providers") or {}).items():
+        behavior = (rp_cfg or {}).get("behavior", "domain")
+        payload = ["192.0.2.0/24"] if behavior == "ipcidr" else ["probe.invalid"]
+        cfg["rule-providers"][rp_name] = {
+            "type": "inline",
+            "behavior": behavior,
+            "payload": payload,
+        }
+
+    cfg_path = os.path.join(work, "config.yaml")
+    with open(cfg_path, "w", encoding="utf-8") as fh:
+        yaml.safe_dump(cfg, fh, allow_unicode=True, sort_keys=False)
+
+    log_path = os.path.join(work, "mihomo.log")
+    with open(log_path, "w", encoding="utf-8") as log_fh:
+        proc = subprocess.Popen(
+            [mihomo_bin, "-d", work, "-f", cfg_path],
+            stdout=log_fh,
+            stderr=subprocess.STDOUT,
+        )
+    try:
+        url = f"http://127.0.0.1:{ctrl_port}/proxies"
+        req = urllib.request.Request(url, headers={"Authorization": "Bearer probe-secret"})
+        proxies = None
+        for _ in range(50):
+            if proc.poll() is not None:
+                break
+            try:
+                with urllib.request.urlopen(req, timeout=1) as r:
+                    cand = json.loads(r.read().decode("utf-8")).get("proxies") or {}
+                    if "Claude" in cand and all(g in cand for g in expected_reject):
+                        proxies = cand
+                        break
+            except Exception:
+                pass
+            time.sleep(0.1)
+        if proxies is None:
+            with open(log_path, encoding="utf-8") as fh:
+                raise RuntimeError(f"probe {name}: mihomo controller or proxy-groups not ready:\n{fh.read()}")
+
+        for g in expected_reject:
+            info = proxies.get(g) or {}
+            now = info.get("now")
+            members = info.get("all") or []
+            ef = info.get("emptyFallback")
+            if ef != "REJECT" or now != "REJECT" or members != ["REJECT"]:
+                raise AssertionError(
+                    f"probe {name}: group {g!r} expected emptyFallback='REJECT', now='REJECT', all=['REJECT'], "
+                    f"got emptyFallback={ef!r}, now={now!r}, all={members!r}"
+                )
+        for g, expected_member in expected_non_reject.items():
+            info = proxies.get(g) or {}
+            now = info.get("now")
+            ef = info.get("emptyFallback")
+            if ef != "REJECT" or now != expected_member:
+                raise AssertionError(
+                    f"probe {name}: group {g!r} expected emptyFallback='REJECT', now={expected_member!r}, "
+                    f"got emptyFallback={ef!r}, now={now!r}"
+                )
+        # Verify Claude defaults to 美国-手动, which resolves to REJECT in both empty and no-US cases.
+        claude_now = (proxies.get("Claude") or {}).get("now")
+        if claude_now != "美国-手动":
+            raise AssertionError(f"probe {name}: Claude expected now='美国-手动', got {claude_now!r}")
+        print(f"[ok    ] runtime probe ({name}): empty groups resolve to REJECT (never COMPATIBLE/DIRECT)")
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=5)
+
+# Scenario A: completely empty subscription (e.g. failed subscription fetch on startup)
+run_probe(
+    "empty-sub",
+    provider_proxies=[],
+    expected_reject=["美国-手动", "美国-自动", "日本-手动", "香港-手动", "所有-手动", "所有-自动"],
+    expected_non_reject={},
+)
+
+# Scenario B: subscription has only HK + JP nodes (no US nodes)
+run_probe(
+    "no-us-nodes",
+    provider_proxies=[
+        {"name": "香港 01", "type": "socks5", "server": "127.0.0.1", "port": 1080},
+        {"name": "日本 01", "type": "socks5", "server": "127.0.0.1", "port": 1081},
+    ],
+    expected_reject=["美国-手动", "美国-自动", "新加坡-手动", "英国-手动"],
+    expected_non_reject={"香港-手动": "香港 01", "日本-手动": "日本 01"},
+)
+PY
+  then
+    :
+  else
+    echo "[BAD   ] runtime empty-fallback probe failed"
+    fail=1
+  fi
+fi
+
 echo
 if [[ $fail -eq 0 ]]; then
-  echo "mihomo -t: ALL PASSED ($ran)"
+  echo "mihomo -t + runtime probe: ALL PASSED ($ran configs + 2 runtime probes)"
 else
-  echo "mihomo -t: FAILED (see above)"
+  echo "mihomo -t + runtime probe: FAILED (see above)"
 fi
 exit $fail

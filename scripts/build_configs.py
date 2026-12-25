@@ -93,12 +93,21 @@ BACKNODE_SUB_RULES = """\
 sub-rules:
   backnode-egress:
     - DOMAIN,localhost,拒绝
+    - RULE-SET,Private / Domain,拒绝
+    - IP-CIDR,0.0.0.0/8,拒绝
     - IP-CIDR,127.0.0.0/8,拒绝
     - IP-CIDR,169.254.0.0/16,拒绝
     - IP-CIDR,192.168.0.0/16,拒绝
-    - IP-CIDR6,::1/128,拒绝,no-resolve
-    - IP-CIDR6,fc00::/7,拒绝,no-resolve
-    - IP-CIDR6,fe80::/10,拒绝,no-resolve
+    # 保留 10.0.0.0/8、172.16.0.0/12、100.64.0.0/10 放行，以支持访问校园网内部私网服务；
+    # 若该节点无需访问校内私网段，可取消下面三行注释进一步收紧隔离:
+    # - IP-CIDR,10.0.0.0/8,拒绝
+    # - IP-CIDR,172.16.0.0/12,拒绝
+    # - IP-CIDR,100.64.0.0/10,拒绝
+    - IP-CIDR6,::/128,拒绝
+    - IP-CIDR6,::1/128,拒绝
+    - IP-CIDR6,::ffff:0:0/96,拒绝
+    - IP-CIDR6,fc00::/7,拒绝
+    - IP-CIDR6,fe80::/10,拒绝
     - MATCH,直连
 
 """
@@ -137,6 +146,7 @@ def build_region_groups() -> str:
             f"  - name: {label}-手动\n"
             f"    type: select\n"
             f"    include-all: true\n"
+            f"    empty-fallback: REJECT\n"
             f"    filter: *filter-{key}\n"
             f"  - name: {label}-自动\n"
             f"    <<: *url-test\n"
@@ -150,6 +160,7 @@ def build_region_groups() -> str:
         "  - name: 其他-手动\n"
         "    type: select\n"
         "    include-all: true\n"
+        "    empty-fallback: REJECT\n"
         "    exclude-filter: *exclude-regions\n"
         "  - name: 其他-自动\n"
         "    <<: *url-test\n"

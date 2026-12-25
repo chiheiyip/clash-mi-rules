@@ -6,6 +6,29 @@ that they stay in sync.
 
 三份配置由 `templates/base.yaml` 经 `scripts/build_configs.py` 统一生成，CI 会强制校验同步。
 
+## v0.2.2 (2026-12-25)
+
+### Security & Fail-Closed Protection / 安全与空组防泄漏
+- **Fail-closed empty proxy groups (`empty-fallback: REJECT`)**: set
+  `empty-fallback: REJECT` on all dynamic (`include-all: true`) region and
+  global groups so missing regions (e.g. a subscription with no US nodes) or
+  failed subscription fetches fail closed instead of silently falling back to
+  `COMPATIBLE` (`DIRECT`). Requires Mihomo ≥ v1.19.30; verified at runtime via
+  `/proxies` API probes in `scripts/mihomo_test.sh` and enforced offline in
+  `scripts/validate.py`.
+- **`openclash-backnode.yaml` isolation**: add `RULE-SET,Private / Domain,拒绝`,
+  `0.0.0.0/8`, `::/128`, and `::ffff:0:0/96` to `sub-rules.backnode-egress`,
+  and drop `no-resolve` from its `IP-CIDR6` rules while keeping `10.0.0.0/8`,
+  `172.16.0.0/12`, and `100.64.0.0/10` documented as optional comments for
+  campus intranet access.
+- **Shared-service allowlist & regression guards**: unify `intercomassets.com`,
+  `intercom-messenger.com`, and `prodregistryv2.org` on `国外` before
+  `Block / Domain`; guard all 22 core Claude/Anthropic domains plus shared
+  non-hijack checks (`us.sentry.io`, `us5.datadoghq.com`, `app.datadoghq.com`,
+  `fcmtoken.googleapis.com`, `r.stripe.com`) in `scripts/route_expectations.txt`;
+  enforce `no-resolve` and ban `34.8.0.0/16` on main IP rules in `validate.py`;
+  clarify AI fixed-egress and kernel requirements in `README.md` / `README_zh.md`.
+
 ## v0.2.1 (2026-12-08)
 
 ### Claude & AI Routing / Claude 与 AI 分流加固

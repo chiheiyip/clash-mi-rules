@@ -174,6 +174,8 @@ group-anchor:
   url-test: &url-test
     type: url-test
     include-all: true
+    # 空策略组保护 (Mihomo >= v1.19.30): 无匹配节点或订阅失败时拒绝连接，避免静默回退 COMPATIBLE (DIRECT)
+    empty-fallback: REJECT
     url: https://www.gstatic.com/generate_204
     interval: 300
     tolerance: 50
@@ -243,6 +245,7 @@ proxy-groups:
   - name: 所有-手动
     type: select
     include-all: true
+    empty-fallback: REJECT
     exclude-filter: "^(直连|拒绝)$"
   - name: 所有-自动
     <<: *url-test
@@ -391,7 +394,10 @@ __CLAUDE_IPV6_RULES__  - RULE-SET,Claude / Domain,Claude
   - DOMAIN,ad.12306.cn,国内
   - DOMAIN-SUFFIX,intercom.io,国外
   - DOMAIN-SUFFIX,intercomcdn.com,国外
+  - DOMAIN-SUFFIX,intercomassets.com,国外
+  - DOMAIN-SUFFIX,intercom-messenger.com,国外
   - DOMAIN-SUFFIX,featuregates.org,国外
+  - DOMAIN-SUFFIX,prodregistryv2.org,国外
   - RULE-SET,Synology / Domain,国内
   - RULE-SET,PT / Domain,国内
   - RULE-SET,Scholar-CN / Domain,国内
