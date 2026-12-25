@@ -62,7 +62,7 @@ These probe rules are safe to keep on ordinary networks as well.
    - **Mandatory**: replace `"YOUR_VLESS_UUID_PLACEHOLDER"` with a newly generated random UUIDv4. Do **not** deploy with the placeholder — Mihomo maps arbitrary non-UUID strings into deterministic UUIDv5 IDs rather than rejecting them.
    - Point your Cloudflare Tunnel public hostname (e.g. `tunnel.example.com`) → HTTP → `127.0.0.1:10443` (leave path empty).
    - Client node settings: VLESS, host `tunnel.example.com:443`, transport WebSocket, path `/`, TLS on, SNI/Host `tunnel.example.com`, Flow empty, Reality off.
-   - Inbound VLESS traffic is filtered by `sub-rules.backnode-egress`, which rejects `localhost`, `127.0.0.0/8`, `169.254.0.0/16`, `192.168.0.0/16`, `::1/128`, `fc00::/7`, and `fe80::/10` before routing the rest `直连`.
+   - Inbound VLESS traffic is filtered by `sub-rules.backnode-egress`, which rejects `localhost`, `Private / Domain`, `0.0.0.0/8`, `127.0.0.0/8`, `169.254.0.0/16`, `192.168.0.0/16`, `::/128`, `::1/128`, `::ffff:0:0/96`, `fc00::/7`, and `fe80::/10` before routing the rest `直连` (`10.0.0.0/8`, `172.16.0.0/12`, and `100.64.0.0/10` remain allowed by default for campus intranet services; uncomment the three optional lines in `sub-rules.backnode-egress` if your exit node does not need campus private subnets).
 
 ## Group Layout
 
@@ -81,17 +81,21 @@ These probe rules are safe to keep on ordinary networks as well.
 
 - Global: `所有-手动` / `所有-自动`
 - Per region (`手动` + `自动` + `故转`): `香港` / `台湾` / `日本` / `新加坡` / `韩国` / `美国` / `英国` / `德国` / `其他`
-- **AI region-safety defaults**: `ChatGPT`, `Claude`, `Gemini`, `Grok`, and `其他AI` use `&ai-default`, defaulting to `美国-手动` with `所有-自动`, Hong Kong groups, and `直连` excluded to avoid cold-start or subscription-rename fallback into unsupported regions. When configuring terminal proxy env vars for Claude Code without TUN, use `HTTP_PROXY`/`HTTPS_PROXY=http://127.0.0.1:7893` (Claude Code does not support SOCKS proxies).
+- **AI fixed-egress & empty-group fail-closed protection**:
+  - `ChatGPT`, `Claude`, `Gemini`, `Grok`, and `其他AI` use `&ai-default`, defaulting to `美国-手动` with `所有-自动`, Hong Kong groups, and `直连` excluded to avoid cold-start or subscription-rename fallback into unsupported regions.
+  - Every dynamic filter group (`*-手动`, `*-自动`, `所有-手动`, `所有-自动`) sets `empty-fallback: REJECT` so missing regions or failed subscription fetches fail closed instead of silently falling back to `COMPATIBLE` (`DIRECT`). **Kernel requirement**: `empty-fallback` takes effect on **Mihomo ≥ v1.19.30**; older kernels silently ignore it.
+  - When pinning `Claude` to a supported region (e.g. US/JP), also keep `国外`, `其他`, and `Google` on non-HK (or same-region) nodes so sign-in Turnstile/hCaptcha/Stripe/Google OAuth traffic does not split across regions.
+  - For Claude Code CLI without TUN, configure `HTTP_PROXY`/`HTTPS_PROXY=http://127.0.0.1:7893` (SOCKS is unsupported). On Android, the Claude app's Sift SDK enumerates raw NIC IPv6 addresses regardless of VPN routing (`openclash.yaml` disables IPv6 on the router; on cellular, switch to an IPv4-only APN if needed).
 
 ## Routing Order
 
 Rules match top-down (first match wins):
 
 1. **Campus portal, OS connectivity checks, private IPs, and `Private / Domain`** → `直连`
-2. **AI, GitHub/LinuxDo, Social** → dedicated groups (shared payment/login/CAPTCHA/CDN domains are intentionally kept out of service groups so they share the page's general exit IP)
+2. **AI, GitHub/LinuxDo, Social** → dedicated groups (shared payment/login/CAPTCHA/CDN domains are intentionally kept out of single-service groups so they don't hijack unrelated sites; when pinning AI groups to a fixed region, point `国外`/`其他` to the same or another supported region as well)
 3. **CN-subset block** (`microsoft@cn`, `apple@cn`, `apple-cn`, `steam@cn`, `amazon@cn`) → `国内` (placed after AI/Social and before Streaming/Cloud/Gaming so OS updates and Steam CN CDN stay direct)
-4. **Streaming, Cloud/System, Gaming, Crypto, Overseas Speed/IP Test** → dedicated groups (mainland IP checkers like `ip111.cn` / `myip.ipip.net` / `ip138.com` stay on `国内` for accurate split-routing checks)
-5. **Direct whitelist & functional shared-service allowlist** (`ad.12306.cn`, Intercom, Statsig `featuregates.org`, `Synology / Domain`, `PT / Domain`, `Scholar-CN / Domain`, campus-licensed publishers such as ScienceDirect/Elsevier/Springer/IEEE) → `国内` / `国外` (placed **before** `Block / Domain` to avoid false-positive blocking)
+4. **Streaming, Cloud/System, Gaming, Crypto, Overseas Speed/IP Test** → dedicated groups (mainland IP checkers like `ip111.cn` / `myip.ipip.net` / `ip138.com` stay on `国内` so domestic vs overseas split-routing checks remain clear)
+5. **Direct whitelist & functional shared-service allowlist** (`ad.12306.cn`, Intercom, Statsig `featuregates.org` / `prodregistryv2.org`, `Synology / Domain`, `PT / Domain`, `Scholar-CN / Domain`, campus-licensed publishers such as ScienceDirect/Elsevier/Springer/IEEE) → `国内` / `国外` (placed **before** `Block / Domain` to avoid false-positive blocking)
 6. **Ad-block & fallback funnel**:
    ```
    RULE-SET,Block / Domain,Block          # geosite/category-ads-all.mrs

@@ -276,6 +276,7 @@ def check_yaml(path: str, data, raw: str, strict: bool = False) -> None:
 
     ai_groups = {"ChatGPT", "Claude", "Gemini", "Grok", "其他AI"}
     ai_forbidden = {"所有-自动", "香港-故转", "香港-手动", "直连"}
+    group_name_set = set(group_names)
 
     for g in data.get("proxy-groups") or []:
         if not isinstance(g, dict):
@@ -291,6 +292,20 @@ def check_yaml(path: str, data, raw: str, strict: bool = False) -> None:
             bad_refs = sorted(set(gproxies) & ai_forbidden)
             if bad_refs:
                 err(f"{path}: AI proxy-group {gname!r} must not include auto/HK/direct policies: {bad_refs}")
+        is_dynamic = bool(
+            g.get("include-all")
+            or g.get("include-all-providers")
+            or g.get("include-all-proxies")
+            or g.get("use")
+        )
+        ef = g.get("empty-fallback")
+        if ef is not None:
+            if ef in group_name_set:
+                err(f"{path}: proxy-group {gname!r} empty-fallback must not reference a proxy-group: {ef!r}")
+            elif ef not in (proxy_names | BUILTIN_POLICIES):
+                err(f"{path}: proxy-group {gname!r} empty-fallback references unknown proxy: {ef!r}")
+        if is_dynamic and ef != "REJECT":
+            err(f"{path}: dynamic proxy-group {gname!r} must set empty-fallback: REJECT (got {ef!r})")
         for fk in ("filter", "exclude-filter"):
             if isinstance(g.get(fk), str):
                 _check_regex_list(path, f"proxy-groups[{gname}].{fk}", g[fk])
@@ -308,13 +323,42 @@ def check_yaml(path: str, data, raw: str, strict: bool = False) -> None:
                     used_rp.add(provider)
 
     # --- rules & sub-rules referential integrity ---
-    _validate_rule_list(path, "rules", data.get("rules") or [], valid_targets, rp, used_rp)
+    main_rules = data.get("rules") or []
+    _validate_rule_list(path, "rules", main_rules, valid_targets, rp, used_rp)
+    for idx, rule in enumerate(main_rules, 1):
+        if not isinstance(rule, str):
+            continue
+        parts = [p.strip() for p in rule.split(",")]
+        if parts[0] in ("IP-CIDR", "IP-CIDR6"):
+            if "no-resolve" not in parts[3:]:
+                err(f"{path}: rules[{idx}] IP rule must include no-resolve to avoid local DNS leaks: {rule!r}")
+            if len(parts) >= 2 and parts[1] == "34.8.0.0/16":
+                err(f"{path}: rules[{idx}] must not route shared Google Cloud block 34.8.0.0/16: {rule!r}")
+
     sub_rules = data.get("sub-rules") or {}
     if not isinstance(sub_rules, dict):
         err(f"{path}: sub-rules must be a mapping")
         sub_rules = {}
     for sname, srules in sub_rules.items():
         _validate_rule_list(path, f"sub-rules.{sname}", srules, valid_targets, rp, used_rp)
+    if "backnode-egress" in sub_rules:
+        egress = set(sub_rules["backnode-egress"] or [])
+        required_egress = {
+            "DOMAIN,localhost,拒绝",
+            "RULE-SET,Private / Domain,拒绝",
+            "IP-CIDR,0.0.0.0/8,拒绝",
+            "IP-CIDR,127.0.0.0/8,拒绝",
+            "IP-CIDR,169.254.0.0/16,拒绝",
+            "IP-CIDR,192.168.0.0/16,拒绝",
+            "IP-CIDR6,::/128,拒绝",
+            "IP-CIDR6,::1/128,拒绝",
+            "IP-CIDR6,::ffff:0:0/96,拒绝",
+            "IP-CIDR6,fc00::/7,拒绝",
+            "IP-CIDR6,fe80::/10,拒绝",
+        }
+        missing_egress = sorted(required_egress - egress)
+        if missing_egress:
+            err(f"{path}: sub-rules.backnode-egress missing required isolation rule(s): {missing_egress}")
 
     unused_rp = sorted(set(rp.keys()) - used_rp)
     if unused_rp:

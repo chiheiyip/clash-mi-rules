@@ -8,6 +8,7 @@ js.stripe.com                 国外|其他
 api.stripe.com                国外|其他
 checkout.stripe.com           国外|其他
 m.stripe.network              国外|其他
+r.stripe.com                  国外|其他
 www.paypal.com                国外|其他
 www.paypalobjects.com         国外|其他
 cdn.auth0.com                 国外|其他
@@ -22,7 +23,15 @@ github-api.arkoselabs.com     GitHub
 api.funcaptcha.com            国外|其他
 widget.intercom.io            国外|其他   # support-chat widget: must load, not be blocked
 js.intercomcdn.com            国外|其他
+static.intercomassets.com     国外|其他
+intercom-messenger.com        国外|其他
 featuregates.org              国外|其他   # Statsig feature flags: must load
+prodregistryv2.org            国外|其他
+# Shared monitoring/push infrastructure must NOT be captured by Claude
+us.sentry.io                  Block       # generic Sentry stays blocked; only o1158394.ingest.us.sentry.io goes to Claude
+us5.datadoghq.com             国外|其他   # generic Datadog US5 not hijacked; only Claude intake hosts go to Claude
+app.datadoghq.com             国外|其他
+fcmtoken.googleapis.com       Google      # shared Firebase Cloud Messaging stays in Google
 # Shared CDNs must NOT be hijacked by Apple / Adobe / WhatsApp
 a123.akadns.net               国外|其他
 k.sni.global.fastly.net       国外|其他
@@ -59,17 +68,41 @@ www.amazon.cn                 国内
 
 # 4) Service groups
 chatgpt.com                   ChatGPT
+# Claude — Core web, OAuth, SSO, assets & CDN
 claude.ai                     Claude
 claude.com                    Claude
 platform.claude.com           Claude      # OAuth token exchange / refresh
 sso.claude.com                Claude
-downloads.claude.ai           Claude
+anthropic.com                 Claude
 api.anthropic.com             Claude
+anthropic.auth0.com           Claude
+anthropic-com.ghost.io        Claude
+anthropic.com.cdn.cloudflare.net Claude
+servd-anthropic-website.b-cdn.net Claude
+# Claude — Desktop, Artifacts, MCP & ecosystem domains (all 22 core domains covered)
+downloads.claude.ai           Claude
 mcp-proxy.anthropic.com       Claude
+claudeusercontent.com         Claude
 bridge.claudeusercontent.com  Claude
 abc.frame.claudeusercontent.com Claude
+claudemcpcontent.com          Claude
 widget.claudemcpcontent.com   Claude
+claudemcpclient.com           Claude
+claude.app                    Claude
 abc.livepreview.claude.app    Claude
+clau.de                       Claude
+claude.dev                    Claude
+claude.site                   Claude
+claude.new                    Claude
+claudeacademy.com             Claude
+claudepages.dev               Claude
+claudestudio.com              Claude
+chatbotclaude.com             Claude
+ant.dev                       Claude
+antspace.dev                  Claude
+anthropic.team                Claude
+# Claude — Telemetry, GCP gateway & official docs/courses
+o1158394.ingest.us.sentry.io  Claude
 http-intake.logs.us5.datadoghq.com Claude
 browser-intake-us5-datadoghq.com   Claude
 claude.googleapis.com         Claude      # GCP Anthropic-managed gateway

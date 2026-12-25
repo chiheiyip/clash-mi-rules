@@ -183,6 +183,8 @@ group-anchor:
   url-test: &url-test
     type: url-test
     include-all: true
+    # 空策略组保护 (Mihomo >= v1.19.30): 无匹配节点或订阅失败时拒绝连接，避免静默回退 COMPATIBLE (DIRECT)
+    empty-fallback: REJECT
     url: https://www.gstatic.com/generate_204
     interval: 300
     tolerance: 50
@@ -260,6 +262,7 @@ proxy-groups:
   - name: 所有-手动
     type: select
     include-all: true
+    empty-fallback: REJECT
     exclude-filter: "^(直连|拒绝)$"
   - name: 所有-自动
     <<: *url-test
@@ -272,6 +275,7 @@ proxy-groups:
   - name: 香港-手动
     type: select
     include-all: true
+    empty-fallback: REJECT
     filter: *filter-hk
   - name: 香港-自动
     <<: *url-test
@@ -284,6 +288,7 @@ proxy-groups:
   - name: 台湾-手动
     type: select
     include-all: true
+    empty-fallback: REJECT
     filter: *filter-tw
   - name: 台湾-自动
     <<: *url-test
@@ -296,6 +301,7 @@ proxy-groups:
   - name: 日本-手动
     type: select
     include-all: true
+    empty-fallback: REJECT
     filter: *filter-jp
   - name: 日本-自动
     <<: *url-test
@@ -308,6 +314,7 @@ proxy-groups:
   - name: 新加坡-手动
     type: select
     include-all: true
+    empty-fallback: REJECT
     filter: *filter-sg
   - name: 新加坡-自动
     <<: *url-test
@@ -320,6 +327,7 @@ proxy-groups:
   - name: 韩国-手动
     type: select
     include-all: true
+    empty-fallback: REJECT
     filter: *filter-kr
   - name: 韩国-自动
     <<: *url-test
@@ -332,6 +340,7 @@ proxy-groups:
   - name: 美国-手动
     type: select
     include-all: true
+    empty-fallback: REJECT
     filter: *filter-us
   - name: 美国-自动
     <<: *url-test
@@ -344,6 +353,7 @@ proxy-groups:
   - name: 英国-手动
     type: select
     include-all: true
+    empty-fallback: REJECT
     filter: *filter-uk
   - name: 英国-自动
     <<: *url-test
@@ -356,6 +366,7 @@ proxy-groups:
   - name: 德国-手动
     type: select
     include-all: true
+    empty-fallback: REJECT
     filter: *filter-de
   - name: 德国-自动
     <<: *url-test
@@ -368,6 +379,7 @@ proxy-groups:
   - name: 其他-手动
     type: select
     include-all: true
+    empty-fallback: REJECT
     exclude-filter: *exclude-regions
   - name: 其他-自动
     <<: *url-test
@@ -519,7 +531,10 @@ rules:
   - DOMAIN,ad.12306.cn,国内
   - DOMAIN-SUFFIX,intercom.io,国外
   - DOMAIN-SUFFIX,intercomcdn.com,国外
+  - DOMAIN-SUFFIX,intercomassets.com,国外
+  - DOMAIN-SUFFIX,intercom-messenger.com,国外
   - DOMAIN-SUFFIX,featuregates.org,国外
+  - DOMAIN-SUFFIX,prodregistryv2.org,国外
   - RULE-SET,Synology / Domain,国内
   - RULE-SET,PT / Domain,国内
   - RULE-SET,Scholar-CN / Domain,国内

@@ -62,7 +62,7 @@
    - **必改**：将 `"YOUR_VLESS_UUID_PLACEHOLDER"` 替换为新生成的随机 UUIDv4。切勿带着占位符上线——Mihomo 不会对非 UUID 字符串报错，而是会用 UUIDv5 静默映射成一个公开可算出的合法 ID。
    - 在 Cloudflare Tunnel 中将你的公开域名（如 `tunnel.example.com`）转发至 HTTP `127.0.0.1:10443`（路径留空）。
    - 客户端节点配置：VLESS、地址 `tunnel.example.com:443`、传输 WebSocket、路径 `/`、开启 TLS、SNI/Host `tunnel.example.com`、Flow 留空、关闭 Reality。
-   - 入站流量由 `sub-rules.backnode-egress` 过滤，拒绝访问 `localhost`、`127.0.0.0/8`、`169.254.0.0/16`、`192.168.0.0/16`、`::1/128`、`fc00::/7`、`fe80::/10`，其余走 `直连` 出校园网 WAN。
+   - 入站流量由 `sub-rules.backnode-egress` 过滤，拒绝访问 `localhost`、`Private / Domain`、`0.0.0.0/8`、`127.0.0.0/8`、`169.254.0.0/16`、`192.168.0.0/16`、`::/128`、`::1/128`、`::ffff:0:0/96`、`fc00::/7`、`fe80::/10`，其余走 `直连` 出校园网 WAN（默认保留 `10.0.0.0/8`、`172.16.0.0/12`、`100.64.0.0/10` 以兼容校园网内部服务；若无需访问校内私网段，可按注释取消封禁）。
 
 ## 分组结构
 
@@ -81,17 +81,21 @@
 
 - 全局：`所有-手动` / `所有-自动`
 - 分地区（每组 `手动 + 自动 + 故转`）：`香港` / `台湾` / `日本` / `新加坡` / `韩国` / `美国` / `英国` / `德国` / `其他`
-- **AI 组防误出保护**：`ChatGPT` / `Claude` / `Gemini` / `Grok` / `其他AI` 使用独立模板 `&ai-default`，默认锁定 `美国-手动`，剔除 `所有-自动`、香港组与 `直连`，避免冷启动测速或订阅改名回退到封禁地区；在终端为 Claude Code 配代理环境变量时请使用 `HTTP_PROXY`/`HTTPS_PROXY=http://127.0.0.1:7893`（Claude Code 不支持 SOCKS 代理）。
+- **AI 固定出口与空组防泄漏**：
+  - `ChatGPT` / `Claude` / `Gemini` / `Grok` / `其他AI` 使用 `&ai-default`，默认锁定 `美国-手动`，剔除 `所有-自动`、香港组与 `直连`，避免冷启动测速或订阅改名回退到封禁地区。
+  - 所有动态过滤组（`*-手动` / `*-自动` / `所有-手动` / `所有-自动`）均配置了 `empty-fallback: REJECT`，当订阅拉取失败或缺少对应地区节点时拒绝连接，避免静默回退到 `COMPATIBLE`（即 `DIRECT` 直连）。**注意**：该字段需要 **Mihomo ≥ v1.19.30** 才生效，旧内核会静默忽略。
+  - 若你在 `Claude` 组固定了美国/日本等支持地区，建议同时将 `国外` / `其他` / `Google` 也选到非香港节点（或同地区），避免登录时的 Turnstile / hCaptcha / Stripe / Google 登录与页面出口地区分裂。
+  - Claude Code 终端不走 TUN 时请配 `HTTP_PROXY`/`HTTPS_PROXY=http://127.0.0.1:7893`（不支持 SOCKS）；Android 版 Claude App 内的 Sift SDK 会读取本机网卡公网 IPv6（路由器版已关 IPv6，蜂窝流量下可按需切纯 IPv4 APN）。
 
 ## 分流顺序
 
 规则自上而下匹配（命中即停）：
 
 1. **校园网认证、系统联网探测、私网 IP、`Private / Domain`** → `直连`
-2. **AI、GitHub / LinuxDo、社交** → 各自专属分组（共用支付/登录/验证码/CDN 不归入特定服务组，保证与网页同一出口 IP）
+2. **AI、GitHub / LinuxDo、社交** → 各自专属分组（全网共用的支付/登录/验证码/CDN 不强制归入单个服务组，避免劫持其他海外网站；若为 AI 组单独固定了地区，请配合将 `国外`/`其他` 切至同地区或非封禁地区）
 3. **国内子集**（`microsoft@cn`、`apple@cn`、`apple-cn`、`steam@cn`、`amazon@cn`）→ `国内`（位于 AI/社交之后、流媒体/云/游戏之前，系统更新和 Steam 国内 CDN 不走代理流量）
-4. **流媒体、云与系统、游戏、Crypto、海外测速与查 IP** → 各自专属分组（国内查 IP 站点如 `ip111.cn` / `myip.ipip.net` / `ip138.com` 留给国内直连，保证分流对比结果准确）
-5. **直连白名单与共用功能放行**（`ad.12306.cn`、Intercom、Statsig `featuregates.org`、`Synology / Domain`、`PT / Domain`、`Scholar-CN / Domain` 及需校园网 IP 访问全文的学术出版商如 ScienceDirect/Elsevier/Springer/IEEE）→ `国内` / `国外`（位于去广告规则**之前**，避免误杀）
+4. **流媒体、云与系统、游戏、Crypto、海外测速与查 IP** → 各自专属分组（国内查 IP 站点如 `ip111.cn` / `myip.ipip.net` / `ip138.com` 留给国内直连，便于对比内外分流结果）
+5. **直连白名单与共用功能放行**（`ad.12306.cn`、Intercom、Statsig `featuregates.org` / `prodregistryv2.org`、`Synology / Domain`、`PT / Domain`、`Scholar-CN / Domain` 及需校园网 IP 访问全文的学术出版商如 ScienceDirect/Elsevier/Springer/IEEE）→ `国内` / `国外`（位于去广告规则**之前**，避免误杀）
 6. **去广告与兜底漏斗**：
    ```
    RULE-SET,Block / Domain,Block          # geosite/category-ads-all.mrs
