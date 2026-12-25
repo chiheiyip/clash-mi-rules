@@ -6,6 +6,29 @@ that they stay in sync.
 
 三份配置由 `templates/base.yaml` 经 `scripts/build_configs.py` 统一生成，CI 会强制校验同步。
 
+## v0.2.3 (2026-12-25)
+
+### Validation, Runtime Probes & Docs / 校验、运行时探针与文档校准
+- **Order-aware `backnode-egress` validation**: replace `set()` check in
+  `scripts/validate.py` with ordered checks enforcing a single final
+  `MATCH,直连`, all mandatory reject rules ahead of any allow/`MATCH` rule, and
+  explicit `rule: backnode-egress` (with no `proxy:` override) on
+  `openclash-backnode.yaml` listeners.
+- **Expanded live Mihomo runtime probes (`scripts/mihomo_test.sh`)**: cover all
+  three configs (`clash-mi-detail.yaml`, `openclash.yaml`,
+  `openclash-backnode.yaml`) with 6 runtime probes — real `mixed-port` HTTP
+  `GET` + HTTPS `CONNECT` rejection against `claude.ai`, failing HTTP 503
+  subscription probes (without cache and with stale HK+JP cache refresh), and a
+  live VLESS+WebSocket isolation probe verifying `openclash-backnode.yaml`
+  rejects loopback (`127.0.0.1`), router LAN (`192.168.1.1`), `localhost`,
+  `Private / Domain`, and `[::1]`.
+- **Kernel compatibility & docs accuracy**: correct `empty-fallback` minimum
+  kernel version to **Mihomo ≥ v1.19.27** (`≥ v1.19.28` for proxy-group guard)
+  while distinguishing the CI-verified recommended version (**v1.19.34+**);
+  document router LAN/WAN self-IP isolation guidance and precise campus-subnet
+  allowlist pattern for `openclash-backnode.yaml`; replace the overly specific
+  Android Sift SDK statement with a neutral dual-stack IPv6 note.
+
 ## v0.2.2 (2026-12-25)
 
 ### Security & Fail-Closed Protection / 安全与空组防泄漏
